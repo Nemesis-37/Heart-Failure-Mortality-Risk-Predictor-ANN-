@@ -5,65 +5,74 @@
    ========================================================================== */
 
 :root {
-  --admin-bg-base: #070e1a;
-  --admin-bg-surface: #0c1626;
-  --admin-bg-card: #101d32;
-  --admin-bg-card-hover: #14243e;
-  --admin-border-subtle: #192a46;
-  --admin-border-active: #223f6c;
-  --admin-text-main: #f8fafc;
-  --admin-text-muted: #94a3b8;
-  --admin-text-subtle: #64748b;
-  
-  --admin-blue: #3b82f6;
-  --admin-blue-light: rgba(59, 130, 246, 0.12);
-  --admin-blue-border: rgba(59, 130, 246, 0.35);
-  
-  --admin-emerald: #10b981;
-  --admin-emerald-light: rgba(16, 185, 129, 0.12);
-  --admin-emerald-border: rgba(16, 185, 129, 0.35);
-  
-  --admin-amber: #f59e0b;
-  --admin-amber-light: rgba(245, 158, 11, 0.12);
-  --admin-amber-border: rgba(245, 158, 11, 0.35);
-  
-  --admin-rose: #ef4444;
-  --admin-rose-light: rgba(239, 68, 68, 0.12);
-  --admin-rose-border: rgba(239, 68, 68, 0.35);
-  
-  --admin-cyan: #06b6d4;
-  --admin-cyan-light: rgba(6, 182, 212, 0.12);
-  --admin-cyan-border: rgba(6, 182, 212, 0.35);
-  
-  --admin-violet: #8b5cf6;
-  --admin-violet-light: rgba(139, 92, 246, 0.12);
+  --admin-bg-base: var(--bg-void, #04070D);
+  --admin-bg-surface: var(--surface-card-content, rgba(11, 17, 32, 0.94));
+  --admin-bg-card: var(--surface-card-content, rgba(11, 17, 32, 0.94));
+  --admin-bg-card-hover: var(--surface-hover, rgba(30, 45, 68, 0.85));
+  --admin-border-subtle: var(--border-subtle, rgba(148, 163, 184, 0.14));
+  --admin-border-active: var(--border-glow, rgba(0, 240, 255, 0.25));
+  --admin-text-main: var(--text-primary, #F8FAFC);
+  --admin-text-muted: var(--text-secondary, #94A3B8);
+  --admin-text-subtle: var(--text-muted, #8496AE);
+
+  --admin-blue: var(--accent-blue-text, #60A5FA);
+  --admin-blue-light: var(--accent-blue-soft, rgba(0, 114, 255, 0.14));
+  --admin-blue-border: rgba(0, 114, 255, 0.35);
+
+  --admin-emerald: var(--risk-low, #10B981);
+  --admin-emerald-light: var(--risk-low-bg, rgba(16, 185, 129, 0.12));
+  --admin-emerald-border: var(--risk-low-border, rgba(16, 185, 129, 0.35));
+
+  --admin-amber: var(--risk-moderate, #F59E0B);
+  --admin-amber-light: var(--risk-moderate-bg, rgba(245, 158, 11, 0.12));
+  --admin-amber-border: var(--risk-moderate-border, rgba(245, 158, 11, 0.35));
+
+  --admin-rose: var(--risk-high-text, #FF5C77);
+  --admin-rose-light: var(--risk-high-bg, rgba(255, 46, 84, 0.12));
+  --admin-rose-border: var(--risk-high-border, rgba(255, 46, 84, 0.35));
+
+  --admin-cyan: var(--accent-cyan, #00F0FF);
+  --admin-cyan-light: var(--accent-cyan-soft, rgba(0, 240, 255, 0.10));
+  --admin-cyan-border: var(--border-glow, rgba(0, 240, 255, 0.28));
+
+  --admin-violet: var(--accent-violet-text, #A78BFA);
+  --admin-violet-light: var(--accent-violet-soft, rgba(139, 92, 246, 0.14));
   --admin-violet-border: rgba(139, 92, 246, 0.35);
+
+  --admin-surface-subtle: var(--surface-subtle, rgba(16, 24, 39, 0.76));
 }
 
-/* Light Theme Variables (when html has no .dark or html.light) */
+/* Light Theme Alias Overrides (inherits Neural Pulse Clinical Frost root tokens) */
 html:not(.dark) {
-  --admin-bg-base: #f1f5f9;
-  --admin-bg-surface: #ffffff;
-  --admin-bg-card: #ffffff;
-  --admin-bg-card-hover: #f8fafc;
-  --admin-border-subtle: #e2e8f0;
-  --admin-border-active: #cbd5e1;
-  --admin-text-main: #0f172a;
-  --admin-text-muted: #475569;
-  --admin-text-subtle: #64748b;
-  
-  --admin-blue-light: #eff6ff;
-  --admin-blue-border: #bfdbfe;
-  --admin-emerald-light: #ecfdf5;
-  --admin-emerald-border: #a7f3d0;
-  --admin-amber-light: #fffbeb;
-  --admin-amber-border: #fde68a;
-  --admin-rose-light: #fef2f2;
-  --admin-rose-border: #fecaca;
-  --admin-cyan-light: #ecfeff;
-  --admin-cyan-border: #a5f3fc;
-  --admin-violet-light: #f5f3ff;
-  --admin-violet-border: #ddd6fe;
+  --admin-bg-base: var(--bg-void, #F2F6FC);
+  --admin-bg-surface: var(--bg-secondary, #FFFFFF);
+  --admin-bg-card: var(--surface-card-content, #FFFFFF);
+  --admin-bg-card-hover: var(--bg-primary, #F8FAFD);
+  --admin-border-subtle: var(--border-subtle, rgba(15, 23, 42, 0.11));
+  --admin-border-active: var(--border-strong, rgba(15, 23, 42, 0.19));
+  --admin-text-main: var(--text-primary, #0B1324);
+  --admin-text-muted: var(--text-secondary, #475569);
+  --admin-text-subtle: var(--text-muted, #52627A);
+  --admin-blue: var(--accent-blue, #005AD6);
+  --admin-emerald: var(--risk-low, #047857);
+  --admin-amber: var(--risk-moderate, #B45309);
+  --admin-rose: var(--risk-high, #BE123C);
+  --admin-cyan: var(--accent-cyan, #0369A1);
+  --admin-violet: var(--accent-violet, #6D28D9);
+
+  --admin-blue-light: rgba(0, 90, 214, 0.10);
+  --admin-blue-border: rgba(0, 90, 214, 0.28);
+  --admin-emerald-light: var(--risk-low-bg, rgba(4, 120, 87, 0.10));
+  --admin-emerald-border: var(--risk-low-border, rgba(4, 120, 87, 0.28));
+  --admin-amber-light: var(--risk-moderate-bg, rgba(180, 83, 9, 0.10));
+  --admin-amber-border: var(--risk-moderate-border, rgba(180, 83, 9, 0.28));
+  --admin-rose-light: var(--risk-high-bg, rgba(190, 18, 60, 0.09));
+  --admin-rose-border: var(--risk-high-border, rgba(190, 18, 60, 0.28));
+  --admin-cyan-light: var(--accent-cyan-soft, rgba(3, 105, 161, 0.10));
+  --admin-cyan-border: var(--border-glow, rgba(3, 105, 161, 0.28));
+  --admin-violet-light: var(--accent-violet-soft, rgba(109, 40, 217, 0.10));
+  --admin-violet-border: rgba(109, 40, 217, 0.28);
+  --admin-surface-subtle: var(--surface-subtle, rgba(241, 245, 249, 0.84));
 }
 
 /* ──────────────────────────────────────────────────────────────────────────
@@ -435,6 +444,10 @@ html:not(.dark) {
 }
 
 .admin-quick-action-card {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
   background-color: var(--admin-bg-card);
   border: 1px solid var(--admin-border-subtle);
   border-radius: 12px;
@@ -443,7 +456,7 @@ html:not(.dark) {
   align-items: center;
   gap: 14px;
   cursor: pointer;
-  transition: all 0.18s ease;
+  transition: transform 0.18s ease, border-color 0.18s ease, background-color 0.18s ease, box-shadow 0.18s ease;
   position: relative;
   overflow: hidden;
 }
@@ -590,11 +603,95 @@ html:not(.dark) {
 }
 
 /* ──────────────────────────────────────────────────────────────────────────
-   7. Charts & Analytics Section (Phase 4)
+   7. Charts & Analytics Section (Phase 4 & Stage 5 Overview Polish)
    ────────────────────────────────────────────────────────────────────────── */
+.admin-sidebar-backdrop {
+  display: none;
+}
+
+.admin-overview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 1.25rem;
+}
+
+.admin-overview-head-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.admin-skeleton-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.15rem;
+  margin-bottom: 1.5rem;
+}
+
+.admin-skeleton-charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 1.5rem;
+}
+
+.admin-telemetry-subgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.admin-telemetry-subcard {
+  border-radius: 12px;
+  padding: 14px;
+  background: var(--admin-surface-subtle);
+  border: 1px solid var(--admin-border-subtle);
+}
+
+.admin-telemetry-subcard.is-cyan {
+  background: var(--admin-cyan-light);
+  border-color: var(--admin-cyan-border);
+}
+
+.admin-telemetry-subcard.is-violet {
+  background: var(--admin-violet-light);
+  border-color: var(--admin-violet-border);
+}
+
+.admin-telemetry-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 0.78rem;
+  color: var(--admin-text-muted);
+  line-height: 1.5;
+  background: var(--admin-surface-subtle);
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--admin-border-subtle);
+}
+
+.admin-activity-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--admin-surface-subtle);
+  border-radius: 8px;
+  border: 1px solid var(--admin-border-subtle);
+  font-size: 0.82rem;
+}
+
 .admin-charts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
   gap: 1.5rem;
   margin-bottom: 1.75rem;
 }
@@ -613,6 +710,8 @@ html:not(.dark) {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
   margin-bottom: 1.25rem;
 }
 
@@ -633,7 +732,8 @@ html:not(.dark) {
   width: 100%;
   height: 14px;
   border-radius: 8px;
-  background-color: rgba(255, 255, 255, 0.06);
+  background-color: var(--admin-surface-subtle);
+  border: 1px solid var(--admin-border-subtle);
   display: flex;
   overflow: hidden;
   margin: 1.25rem 0 1rem;
@@ -646,7 +746,7 @@ html:not(.dark) {
 
 .admin-chart-legend-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
   margin-top: 0.5rem;
 }
@@ -654,7 +754,7 @@ html:not(.dark) {
 .admin-chart-legend-item {
   padding: 10px;
   border-radius: 10px;
-  background: rgba(255, 255, 255, 0.02);
+  background: var(--admin-surface-subtle);
   border: 1px solid var(--admin-border-subtle);
   display: flex;
   flex-direction: column;
@@ -694,7 +794,7 @@ html:not(.dark) {
    ────────────────────────────────────────────────────────────────────────── */
 .admin-activity-split-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(460px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
   gap: 1.5rem;
   margin-bottom: 2rem;
 }
@@ -887,7 +987,7 @@ html:not(.dark) {
   align-items: center;
   justify-content: center;
   padding: 1.5rem;
-  z-index: 999;
+  z-index: var(--z-modal, 90);
 }
 
 .admin-modal-card {
@@ -1003,11 +1103,23 @@ html:not(.dark) {
 }
 
 @media (max-width: 900px) {
+  .admin-sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: var(--z-backdrop, 60);
+    background: rgba(2, 6, 17, 0.62);
+    border: none;
+    padding: 0;
+    cursor: pointer;
+  }
+
   .admin-sidebar {
     position: fixed;
     top: 0;
     bottom: 0;
     left: 0;
+    z-index: var(--z-sidebar, 70);
     transform: translateX(-100%);
     box-shadow: 10px 0 30px rgba(0, 0, 0, 0.4);
   }
@@ -1029,7 +1141,32 @@ html:not(.dark) {
   }
 
   .admin-charts-grid,
-  .admin-activity-split-grid {
+  .admin-activity-split-grid,
+  .admin-skeleton-charts {
     grid-template-columns: 1fr;
+  }
+
+  .admin-skeleton-kpis {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .admin-chart-legend-grid,
+  .admin-telemetry-subgrid,
+  .admin-skeleton-kpis {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  .admin-dashboard-root input,
+  .admin-dashboard-root select,
+  .admin-dashboard-root textarea {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .admin-dashboard-root button {
+    min-height: 44px;
   }
 }

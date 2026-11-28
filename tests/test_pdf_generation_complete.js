@@ -15,14 +15,14 @@ const jsxPath = path.join(PROJECT_ROOT, 'frontend', 'src', 'pages', 'HeartHealth
 const jsx = fs.readFileSync(jsxPath, 'utf8');
 
 // Extract categories array
-const match = jsx.match(/const categories = (\[[\s\S]*?\n  \])\n\n  const activeData/);
+const match = jsx.match(/const COUNSELLING_CATEGORIES = (\[[\s\S]*?\n\])\n\nexport default/);
 if (!match) {
-  console.error('Failed to match categories array in JSX');
+  console.error('Failed to match COUNSELLING_CATEGORIES array in JSX');
   process.exit(1);
 }
 
 // Evaluate categories array safely
-const categories = eval(match[1]);
+const categories = eval(match[1].replace(/\bicon:\s*[A-Za-z_][A-Za-z0-9_]*,/g, 'icon: null,'));
 console.log(`Loaded ${categories.length} categories from HeartHealthCounsellingPage.jsx:`);
 let totalPoints = 0;
 categories.forEach(c => {

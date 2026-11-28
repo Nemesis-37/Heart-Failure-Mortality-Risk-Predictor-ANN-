@@ -25,13 +25,31 @@ from admin.router import (
 from admin.schemas import AdminLoginRequest, DoctorRejectionRequest
 from admin.security import get_current_admin
 
+from auth.security import hash_password
+
 def run_tests():
     db = SessionLocal()
+    test_admin_id = str(uuid.uuid4())
+    test_admin_email = f"dir-test-{test_admin_id[:8]}@example.org"
+    test_admin_password = f"DirTest@{test_admin_id[:8]}!"
     try:
+        db.add(
+            Administrator(
+                admin_id=test_admin_id,
+                username=test_admin_email,
+                email=test_admin_email,
+                password_hash=hash_password(test_admin_password),
+                full_name="Test Directory Admin",
+                role="Super Administrator",
+                is_active=True,
+            )
+        )
+        db.commit()
+
         print("=== 1. TEST ADMIN LOGIN & AUTHENTICATION ===")
         login_req = AdminLoginRequest(
-            username="debashish.g333@gmail.com",
-            password="admin_debashish123",
+            username=test_admin_email,
+            password=test_admin_password,
         )
         login_res = admin_login(login_req, db=db)
         print("Login status:", login_res.status)
@@ -41,7 +59,7 @@ def run_tests():
         # Verify get_current_admin dependency
         admin_user = get_current_admin(authorization=f"Bearer {token}")
         print("Current admin authenticated:", admin_user.email, "| Username:", admin_user.username)
-        assert admin_user.email == "debashish.g333@gmail.com"
+        assert admin_user.email == test_admin_email
 
         print("\n=== 2. TEST ADMIN OVERVIEW (DATABASE INDICATOR) ===")
         overview = get_admin_overview(current_admin=admin_user, db=db)
@@ -159,6 +177,10 @@ def run_tests():
         print("========================================================")
 
     finally:
+        existing_admin = db.query(Administrator).filter(Administrator.admin_id == test_admin_id).first()
+        if existing_admin:
+            db.delete(existing_admin)
+            db.commit()
         db.close()
 
 if __name__ == "__main__":

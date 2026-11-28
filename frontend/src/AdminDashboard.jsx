@@ -1,5 +1,28 @@
-import React, { useState, useEffect } from 'react'
-import { MODEL_DATA } from './pages/ModelPerformancePage.jsx'
+import React, { useCallback, useEffect, useState } from 'react'
+import {
+  Activity,
+  AlertTriangle,
+  ArrowRight,
+  Bell,
+  Check,
+  Clock,
+  FileText,
+  Info,
+  Lightbulb,
+  RefreshCw,
+  ShieldCheck,
+  UserCheck,
+  Users,
+  XCircle,
+} from 'lucide-react'
+import {
+  ErrorState,
+  ModalCloseButton,
+  ModalDialog,
+  SecondaryButton,
+  SkeletonBlock,
+  StatusBadge,
+} from './components/ui/index.js'
 import ThemeToggle from './components/ThemeToggle.jsx'
 import { apiUrl } from './apiConfig.js'
 import './AdminDashboard.css'
@@ -8,10 +31,16 @@ const ADMIN_TOKEN_KEY = 'cardiopredict_admin_token'
 const ADMIN_PROFILE_KEY = 'cardiopredict_admin_profile'
 
 export default function AdminDashboard({ onExitAdmin }) {
-  const [adminToken, setAdminToken] = useState(() => sessionStorage.getItem(ADMIN_TOKEN_KEY))
+  const [adminToken, setAdminToken] = useState(() => {
+    try {
+      return typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(ADMIN_TOKEN_KEY) : null
+    } catch {
+      return null
+    }
+  })
   const [adminProfile, setAdminProfile] = useState(() => {
     try {
-      const p = sessionStorage.getItem(ADMIN_PROFILE_KEY)
+      const p = typeof sessionStorage !== 'undefined' ? sessionStorage.getItem(ADMIN_PROFILE_KEY) : null
       return p ? JSON.parse(p) : null
     } catch {
       return null
@@ -28,6 +57,7 @@ export default function AdminDashboard({ onExitAdmin }) {
   const [overviewStats, setOverviewStats] = useState(null)
   const [recentActivity, setRecentActivity] = useState(null)
   const [overviewLoading, setOverviewLoading] = useState(false)
+  const [overviewError, setOverviewError] = useState('')
 
   // Doctor list & management state
   const [doctors, setDoctors] = useState([])
@@ -63,32 +93,17 @@ export default function AdminDashboard({ onExitAdmin }) {
   const [actionInProgress, setActionInProgress] = useState(false)
   const [actionFeedback, setActionFeedback] = useState('')
 
-  // Load data based on active tab
-  useEffect(() => {
-    if (adminToken) {
-      if (activeTab === 'overview') {
-        fetchOverview()
-        fetchRecentActivity()
-      } else if (activeTab === 'management') {
-        fetchDoctors(statusFilter)
-      } else if (activeTab === 'verification') {
-        fetchDoctors(verificationFilter)
-      } else if (activeTab === 'activity') {
-        fetchActivity()
-      }
-    }
-  }, [adminToken, activeTab, statusFilter, verificationFilter])
-
-  const handleAdminLogout = () => {
+  const handleAdminLogout = useCallback(() => {
     setAdminToken(null)
     setAdminProfile(null)
     sessionStorage.removeItem(ADMIN_TOKEN_KEY)
     sessionStorage.removeItem(ADMIN_PROFILE_KEY)
     if (onExitAdmin) onExitAdmin()
-  }
+  }, [onExitAdmin])
 
-  const fetchOverview = async () => {
+  const fetchOverview = useCallback(async () => {
     setOverviewLoading(true)
+    setOverviewError('')
     try {
       const res = await fetch(apiUrl('/admin/overview'), {
         headers: { Authorization: `Bearer ${adminToken}` },
@@ -98,15 +113,18 @@ export default function AdminDashboard({ onExitAdmin }) {
         setOverviewStats(data)
       } else if (res.status === 401 || res.status === 403) {
         handleAdminLogout()
+      } else {
+        setOverviewError(`Unable to load clinical registry telemetry (HTTP ${res.status}).`)
       }
     } catch (err) {
       console.warn('Admin overview fetch error:', err)
+      setOverviewError('Unable to reach the backend administration server while retrieving live telemetry.')
     } finally {
       setOverviewLoading(false)
     }
-  }
+  }, [adminToken, handleAdminLogout])
 
-  const fetchRecentActivity = async () => {
+  const fetchRecentActivity = useCallback(async () => {
     try {
       const res = await fetch(apiUrl('/admin/dashboard/recent-activity'), {
         headers: { Authorization: `Bearer ${adminToken}` },
@@ -114,13 +132,15 @@ export default function AdminDashboard({ onExitAdmin }) {
       if (res.ok) {
         const data = await res.json()
         setRecentActivity(data)
+      } else if (res.status !== 401 && res.status !== 403) {
+        setOverviewError((prev) => prev || `Unable to load recent activity telemetry (HTTP ${res.status}).`)
       }
     } catch (err) {
       console.warn('Recent activity fetch error:', err)
     }
-  }
+  }, [adminToken])
 
-  const fetchDoctors = async (status) => {
+  const fetchDoctors = useCallback(async (status) => {
     setIsLoading(true)
     setListError('')
     try {
@@ -142,9 +162,9 @@ export default function AdminDashboard({ onExitAdmin }) {
         data = await res.json()
       } catch (parseErr) {
         if (!res.ok) {
-          throw new Error(`Server returned HTTP ${res.status}: ${res.statusText || 'Error'}`)
+          throw new Error(`Server returned HTTP ${res.status}: ${res.statusText || 'Error'}`, { cause: parseErr })
         }
-        throw new Error('Invalid JSON response received from server.')
+        throw new Error('Invalid JSON response received from server.', { cause: parseErr })
       }
 
       if (!res.ok) throw new Error(data.detail || `Failed to fetch doctor registrations (HTTP ${res.status}).`)
@@ -158,9 +178,9 @@ export default function AdminDashboard({ onExitAdmin }) {
     } finally {
       setIsLoading(false)
     }
-  }
+  }, [adminToken, handleAdminLogout])
 
-  const fetchActivity = async () => {
+  const fetchActivity = useCallback(async () => {
     setActivityLoading(true)
     try {
       const res = await fetch(apiUrl('/admin/doctor-activity'), {
@@ -177,7 +197,31 @@ export default function AdminDashboard({ onExitAdmin }) {
     } finally {
       setActivityLoading(false)
     }
-  }
+  }, [adminToken, handleAdminLogout])
+
+  // Load data based on active tab via async microtask so initial render stays crisp
+  useEffect(() => {
+    if (!adminToken) return undefined
+    let active = true
+    const run = async () => {
+      await Promise.resolve()
+      if (!active) return
+      if (activeTab === 'overview') {
+        fetchOverview()
+        fetchRecentActivity()
+      } else if (activeTab === 'management') {
+        fetchDoctors(statusFilter)
+      } else if (activeTab === 'verification') {
+        fetchDoctors(verificationFilter)
+      } else if (activeTab === 'activity') {
+        fetchActivity()
+      }
+    }
+    void run()
+    return () => {
+      active = false
+    }
+  }, [adminToken, activeTab, statusFilter, verificationFilter, fetchOverview, fetchRecentActivity, fetchDoctors, fetchActivity])
 
   const promptToggleActive = (doctor) => {
     setDoctorToToggle(doctor)
@@ -412,6 +456,15 @@ export default function AdminDashboard({ onExitAdmin }) {
 
   return (
     <div className="admin-dashboard-root">
+      {sidebarOpen && (
+        <button
+          type="button"
+          className="admin-sidebar-backdrop"
+          aria-label="Close navigation drawer"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
       {/* ──────────────────────────────────────────────────────────────────────────
           1. LEFT SIDEBAR NAVIGATION
       ────────────────────────────────────────────────────────────────────────── */}
@@ -553,7 +606,7 @@ export default function AdminDashboard({ onExitAdmin }) {
           {actionFeedback && (
             <div className="admin-toast-banner" role="status">
               <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                <span style={{ fontSize: '1.15rem' }}>🔔</span>
+                <Bell size={16} aria-hidden="true" style={{ color: 'var(--admin-blue)', flexShrink: 0 }} />
                 <span>{actionFeedback}</span>
               </div>
               <button
@@ -568,108 +621,141 @@ export default function AdminDashboard({ onExitAdmin }) {
           )}
 
           {/* =========================================================================
-              PHASE 4: SYSTEM OVERVIEW PAGE
+              PHASE 4 & STAGE 5: SYSTEM OVERVIEW PAGE
           ========================================================================= */}
           {activeTab === 'overview' && (
             <div>
-              {overviewLoading ? (
-                <div style={{ textAlign: 'center', padding: '4.5rem', color: 'var(--admin-text-muted)' }}>
-                  <div style={{ fontSize: '2rem', marginBottom: '1rem' }}>⏳</div>
-                  <div>Retrieving live clinical telemetry and registry statistics…</div>
+              <div className="admin-overview-head">
+                <div className="admin-overview-head-badges">
+                  <StatusBadge tone="cyan" dot size="sm">
+                    Administrator Governance Console
+                  </StatusBadge>
+                  <StatusBadge tone="neutral" size="sm">
+                    Engine: {overviewStats?.database_engine || (overviewLoading ? 'Checking...' : 'Unavailable')}
+                  </StatusBadge>
+                </div>
+                <SecondaryButton
+                  size="sm"
+                  loading={overviewLoading}
+                  onClick={() => {
+                    fetchOverview()
+                    fetchRecentActivity()
+                  }}
+                  aria-label="Refresh administrator telemetry"
+                >
+                  <RefreshCw size={14} aria-hidden="true" />
+                  <span>Refresh Telemetry</span>
+                </SecondaryButton>
+              </div>
+
+              {overviewError && (
+                <div style={{ marginBottom: '1.25rem' }}>
+                  <ErrorState
+                    title="Telemetry Sync Issue"
+                    message={overviewError}
+                    onRetry={() => {
+                      fetchOverview()
+                      fetchRecentActivity()
+                    }}
+                    retryDisabled={overviewLoading}
+                  />
+                </div>
+              )}
+
+              {overviewLoading && !overviewStats ? (
+                <div role="status" aria-live="polite" aria-label="Loading clinical registry telemetry">
+                  <div className="admin-skeleton-kpis">
+                    <SkeletonBlock height="132px" />
+                    <SkeletonBlock height="132px" />
+                    <SkeletonBlock height="132px" />
+                    <SkeletonBlock height="132px" />
+                    <SkeletonBlock height="132px" />
+                    <SkeletonBlock height="132px" />
+                  </div>
+                  <div className="admin-skeleton-charts">
+                    <SkeletonBlock height="220px" />
+                    <SkeletonBlock height="220px" />
+                  </div>
                 </div>
               ) : (
                 <>
                   {/* Quick Action Shortcuts (Phase 4 Requirement) */}
                   <section className="admin-quick-actions-bar" aria-label="Administrative Quick Actions">
-                    <div
+                    <button
+                      type="button"
                       className="admin-quick-action-card"
                       onClick={() => setActiveTab('management')}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => { if (e.key === 'Enter') setActiveTab('management') }}
                     >
                       <div className="admin-quick-action-icon" style={{ background: 'var(--admin-blue-light)', color: 'var(--admin-blue)' }}>
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                          <circle cx="9" cy="7" r="4" />
-                        </svg>
+                        <Users size={20} strokeWidth={2} aria-hidden="true" />
                       </div>
                       <div>
                         <div className="admin-quick-action-title">
                           <span>Physician Directory</span>
-                          <span style={{ fontSize: '0.8rem', color: 'var(--admin-blue)' }}>&rarr;</span>
+                          <ArrowRight size={14} style={{ color: 'var(--admin-blue)' }} aria-hidden="true" />
                         </div>
                         <div className="admin-quick-action-desc">Inspect profiles &amp; access status</div>
                       </div>
-                    </div>
+                    </button>
 
-                    <div
+                    <button
+                      type="button"
                       className="admin-quick-action-card"
                       onClick={() => setActiveTab('verification')}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => { if (e.key === 'Enter') setActiveTab('verification') }}
                     >
                       <div className="admin-quick-action-icon" style={{ background: 'var(--admin-amber-light)', color: 'var(--admin-amber)' }}>
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                        </svg>
+                        <ShieldCheck size={20} strokeWidth={2} aria-hidden="true" />
                       </div>
                       <div>
                         <div className="admin-quick-action-title">
                           <span>Verification Queue</span>
                           {pendingDocs > 0 && (
-                            <span style={{ background: 'var(--admin-rose)', color: '#fff', fontSize: '0.68rem', padding: '1px 6px', borderRadius: '10px' }}>
+                            <span
+                              className="np-tabular"
+                              style={{ background: 'var(--risk-high-fill, #BE123C)', color: '#FFFFFF', fontSize: '0.68rem', padding: '1px 6px', borderRadius: '10px' }}
+                            >
                               {pendingDocs} New
                             </span>
                           )}
-                          <span style={{ fontSize: '0.8rem', color: 'var(--admin-amber)' }}>&rarr;</span>
+                          <ArrowRight size={14} style={{ color: 'var(--admin-amber)' }} aria-hidden="true" />
                         </div>
                         <div className="admin-quick-action-desc">Approve or reject doctor credentials</div>
                       </div>
-                    </div>
+                    </button>
 
-                    <div
+                    <button
+                      type="button"
                       className="admin-quick-action-card"
                       onClick={() => setActiveTab('activity')}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => { if (e.key === 'Enter') setActiveTab('activity') }}
                     >
                       <div className="admin-quick-action-icon" style={{ background: 'var(--admin-cyan-light)', color: 'var(--admin-cyan)' }}>
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                        </svg>
+                        <Activity size={20} strokeWidth={2} aria-hidden="true" />
                       </div>
                       <div>
                         <div className="admin-quick-action-title">
                           <span>Doctor Activity</span>
-                          <span style={{ fontSize: '0.8rem', color: 'var(--admin-cyan)' }}>&rarr;</span>
+                          <ArrowRight size={14} style={{ color: 'var(--admin-cyan)' }} aria-hidden="true" />
                         </div>
                         <div className="admin-quick-action-desc">Login telemetry &amp; patient inferences</div>
                       </div>
-                    </div>
+                    </button>
 
-                    <div
+                    <button
+                      type="button"
                       className="admin-quick-action-card"
                       onClick={() => setActiveTab('performance')}
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => { if (e.key === 'Enter') setActiveTab('performance') }}
                     >
                       <div className="admin-quick-action-icon" style={{ background: 'var(--admin-violet-light)', color: 'var(--admin-violet)' }}>
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                        </svg>
+                        <FileText size={20} strokeWidth={2} aria-hidden="true" />
                       </div>
                       <div>
                         <div className="admin-quick-action-title">
-                          <span>Model Performance</span>
-                          <span style={{ fontSize: '0.8rem', color: 'var(--admin-violet)' }}>&rarr;</span>
+                          <span>Model Benchmarks</span>
+                          <ArrowRight size={14} style={{ color: 'var(--admin-violet)' }} aria-hidden="true" />
                         </div>
-                        <div className="admin-quick-action-desc">LR vs ANN cross-validation metrics</div>
+                        <div className="admin-quick-action-desc">5-Fold CV validation metrics</div>
                       </div>
-                    </div>
+                    </button>
                   </section>
 
                   {/* 6 Core Statistics Cards (Phase 4 Requirement) */}
@@ -679,13 +765,10 @@ export default function AdminDashboard({ onExitAdmin }) {
                       <div className="admin-stat-top">
                         <span className="admin-stat-label">Total Registered</span>
                         <div className="admin-stat-icon-wrap" style={{ background: 'var(--admin-blue-light)', color: 'var(--admin-blue)' }}>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
-                            <circle cx="9" cy="7" r="4" />
-                          </svg>
+                          <Users size={18} strokeWidth={2} aria-hidden="true" />
                         </div>
                       </div>
-                      <div className="admin-stat-val">{totalDocs}</div>
+                      <div className="admin-stat-val np-tabular">{overviewStats ? totalDocs : '—'}</div>
                       <div className="admin-stat-desc">Registered physician accounts</div>
                     </div>
 
@@ -694,12 +777,12 @@ export default function AdminDashboard({ onExitAdmin }) {
                       <div className="admin-stat-top">
                         <span className="admin-stat-label">Approved Doctors</span>
                         <div className="admin-stat-icon-wrap" style={{ background: 'var(--admin-emerald-light)', color: 'var(--admin-emerald)' }}>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                            <polyline points="20 6 9 17 4 12" />
-                          </svg>
+                          <UserCheck size={18} strokeWidth={2} aria-hidden="true" />
                         </div>
                       </div>
-                      <div className="admin-stat-val" style={{ color: 'var(--admin-emerald)' }}>{approvedDocs}</div>
+                      <div className="admin-stat-val np-tabular" style={{ color: 'var(--admin-emerald)' }}>
+                        {overviewStats ? approvedDocs : '—'}
+                      </div>
                       <div className="admin-stat-desc">Active verified clinicians</div>
                     </div>
 
@@ -708,13 +791,12 @@ export default function AdminDashboard({ onExitAdmin }) {
                       <div className="admin-stat-top">
                         <span className="admin-stat-label">Pending Review</span>
                         <div className="admin-stat-icon-wrap" style={{ background: 'var(--admin-amber-light)', color: 'var(--admin-amber)' }}>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <circle cx="12" cy="12" r="10" />
-                            <polyline points="12 6 12 12 16 14" />
-                          </svg>
+                          <Clock size={18} strokeWidth={2} aria-hidden="true" />
                         </div>
                       </div>
-                      <div className="admin-stat-val" style={{ color: 'var(--admin-amber)' }}>{pendingDocs}</div>
+                      <div className="admin-stat-val np-tabular" style={{ color: 'var(--admin-amber)' }}>
+                        {overviewStats ? pendingDocs : '—'}
+                      </div>
                       <div className="admin-stat-desc">Awaiting council credential check</div>
                     </div>
 
@@ -723,13 +805,12 @@ export default function AdminDashboard({ onExitAdmin }) {
                       <div className="admin-stat-top">
                         <span className="admin-stat-label">Rejected Applications</span>
                         <div className="admin-stat-icon-wrap" style={{ background: 'var(--admin-rose-light)', color: 'var(--admin-rose)' }}>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <line x1="18" y1="6" x2="6" y2="18" />
-                            <line x1="6" y1="6" x2="18" y2="18" />
-                          </svg>
+                          <XCircle size={18} strokeWidth={2} aria-hidden="true" />
                         </div>
                       </div>
-                      <div className="admin-stat-val" style={{ color: 'var(--admin-rose)' }}>{rejectedDocs}</div>
+                      <div className="admin-stat-val np-tabular" style={{ color: 'var(--admin-rose)' }}>
+                        {overviewStats ? rejectedDocs : '—'}
+                      </div>
                       <div className="admin-stat-desc">Unvalidated or denied credentials</div>
                     </div>
 
@@ -738,15 +819,12 @@ export default function AdminDashboard({ onExitAdmin }) {
                       <div className="admin-stat-top">
                         <span className="admin-stat-label">Patient Assessments</span>
                         <div className="admin-stat-icon-wrap" style={{ background: 'var(--admin-cyan-light)', color: 'var(--admin-cyan)' }}>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                            <polyline points="14 2 14 8 20 8" />
-                            <line x1="16" y1="13" x2="8" y2="13" />
-                            <line x1="16" y1="17" x2="8" y2="17" />
-                          </svg>
+                          <FileText size={18} strokeWidth={2} aria-hidden="true" />
                         </div>
                       </div>
-                      <div className="admin-stat-val" style={{ color: 'var(--admin-cyan)' }}>{totalAsms}</div>
+                      <div className="admin-stat-val np-tabular" style={{ color: 'var(--admin-cyan)' }}>
+                        {overviewStats ? totalAsms : '—'}
+                      </div>
                       <div className="admin-stat-desc">Recorded biomarker profiles</div>
                     </div>
 
@@ -755,13 +833,13 @@ export default function AdminDashboard({ onExitAdmin }) {
                       <div className="admin-stat-top">
                         <span className="admin-stat-label">Model Predictions</span>
                         <div className="admin-stat-icon-wrap" style={{ background: 'var(--admin-violet-light)', color: 'var(--admin-violet)' }}>
-                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                            <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
-                          </svg>
+                          <Activity size={18} strokeWidth={2} aria-hidden="true" />
                         </div>
                       </div>
-                      <div className="admin-stat-val" style={{ color: 'var(--admin-violet)' }}>{totalPreds}</div>
-                      <div className="admin-stat-desc">Dual LR &amp; ANN inferences</div>
+                      <div className="admin-stat-val np-tabular" style={{ color: 'var(--admin-violet)' }}>
+                        {overviewStats ? totalPreds : '—'}
+                      </div>
+                      <div className="admin-stat-desc">Recorded clinical risk evaluations</div>
                     </div>
                   </section>
 
@@ -774,14 +852,18 @@ export default function AdminDashboard({ onExitAdmin }) {
                           <h2 className="admin-chart-title">Physician Verification Distribution</h2>
                           <div className="admin-chart-subtitle">Registry breakdown by validation standing</div>
                         </div>
-                        <span style={{ fontSize: '0.74rem', color: 'var(--admin-text-subtle)', fontWeight: 700 }}>
-                          {totalDocs} Total
+                        <span className="np-tabular" style={{ fontSize: '0.74rem', color: 'var(--admin-text-subtle)', fontWeight: 700 }}>
+                          {overviewStats ? `${totalDocs} Total` : 'No data'}
                         </span>
                       </div>
 
                       {totalDocs > 0 ? (
                         <>
-                          <div className="admin-progress-segmented" role="progressbar" aria-label="Physician status distribution">
+                          <div
+                            className="admin-progress-segmented"
+                            role="img"
+                            aria-label={`Physician status distribution: ${approvedDocs} approved (${approvedPct}%), ${pendingDocs} pending (${pendingPct}%), ${rejectedDocs} rejected (${rejectedPct}%)`}
+                          >
                             <div
                               className="admin-progress-segment"
                               style={{ width: `${approvedPct}%`, background: 'var(--admin-emerald)' }}
@@ -805,8 +887,8 @@ export default function AdminDashboard({ onExitAdmin }) {
                                 <span className="admin-legend-dot" style={{ background: 'var(--admin-emerald)' }} />
                                 <span>Approved</span>
                               </div>
-                              <div className="admin-legend-count" style={{ color: 'var(--admin-emerald)' }}>{approvedDocs}</div>
-                              <div className="admin-legend-pct">{approvedPct}% of registry</div>
+                              <div className="admin-legend-count np-tabular" style={{ color: 'var(--admin-emerald)' }}>{approvedDocs}</div>
+                              <div className="admin-legend-pct np-tabular">{approvedPct}% of registry</div>
                             </div>
 
                             <div className="admin-chart-legend-item">
@@ -814,8 +896,8 @@ export default function AdminDashboard({ onExitAdmin }) {
                                 <span className="admin-legend-dot" style={{ background: 'var(--admin-amber)' }} />
                                 <span>Pending</span>
                               </div>
-                              <div className="admin-legend-count" style={{ color: 'var(--admin-amber)' }}>{pendingDocs}</div>
-                              <div className="admin-legend-pct">{pendingPct}% of registry</div>
+                              <div className="admin-legend-count np-tabular" style={{ color: 'var(--admin-amber)' }}>{pendingDocs}</div>
+                              <div className="admin-legend-pct np-tabular">{pendingPct}% of registry</div>
                             </div>
 
                             <div className="admin-chart-legend-item">
@@ -823,8 +905,8 @@ export default function AdminDashboard({ onExitAdmin }) {
                                 <span className="admin-legend-dot" style={{ background: 'var(--admin-rose)' }} />
                                 <span>Rejected</span>
                               </div>
-                              <div className="admin-legend-count" style={{ color: 'var(--admin-rose)' }}>{rejectedDocs}</div>
-                              <div className="admin-legend-pct">{rejectedPct}% of registry</div>
+                              <div className="admin-legend-count np-tabular" style={{ color: 'var(--admin-rose)' }}>{rejectedDocs}</div>
+                              <div className="admin-legend-pct np-tabular">{rejectedPct}% of registry</div>
                             </div>
                           </div>
                         </>
@@ -847,34 +929,35 @@ export default function AdminDashboard({ onExitAdmin }) {
                         </span>
                       </div>
 
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', marginTop: '0.5rem', marginBottom: '1.25rem' }}>
-                        <div style={{ background: 'var(--admin-cyan-light)', border: '1px solid var(--admin-cyan-border)', borderRadius: '12px', padding: '14px' }}>
+                      <div className="admin-telemetry-subgrid">
+                        <div className="admin-telemetry-subcard is-cyan">
                           <div style={{ fontSize: '0.72rem', color: 'var(--admin-cyan)', fontWeight: 800, textTransform: 'uppercase' }}>
                             Recent Assessments
                           </div>
-                          <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--admin-cyan)', marginTop: '4px' }}>
-                            {recent7Asms}
+                          <div className="np-tabular" style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--admin-cyan)', marginTop: '4px' }}>
+                            {recentActivity ? recent7Asms : '—'}
                           </div>
-                          <div style={{ fontSize: '0.72rem', color: 'var(--admin-text-subtle)', marginTop: '2px' }}>
-                            {totalAsms > 0 ? `${((recent7Asms / totalAsms) * 100).toFixed(0)}% of all assessments` : '0%'}
+                          <div className="np-tabular" style={{ fontSize: '0.72rem', color: 'var(--admin-text-subtle)', marginTop: '2px' }}>
+                            {recentActivity && totalAsms > 0 ? `${((recent7Asms / totalAsms) * 100).toFixed(0)}% of all assessments` : '—'}
                           </div>
                         </div>
 
-                        <div style={{ background: 'var(--admin-violet-light)', border: '1px solid var(--admin-violet-border)', borderRadius: '12px', padding: '14px' }}>
+                        <div className="admin-telemetry-subcard is-violet">
                           <div style={{ fontSize: '0.72rem', color: 'var(--admin-violet)', fontWeight: 800, textTransform: 'uppercase' }}>
                             Recent Predictions
                           </div>
-                          <div style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--admin-violet)', marginTop: '4px' }}>
-                            {recent7Preds}
+                          <div className="np-tabular" style={{ fontSize: '1.8rem', fontWeight: 800, color: 'var(--admin-violet)', marginTop: '4px' }}>
+                            {recentActivity ? recent7Preds : '—'}
                           </div>
-                          <div style={{ fontSize: '0.72rem', color: 'var(--admin-text-subtle)', marginTop: '2px' }}>
-                            {totalPreds > 0 ? `${((recent7Preds / totalPreds) * 100).toFixed(0)}% of all predictions` : '0%'}
+                          <div className="np-tabular" style={{ fontSize: '0.72rem', color: 'var(--admin-text-subtle)', marginTop: '2px' }}>
+                            {recentActivity && totalPreds > 0 ? `${((recent7Preds / totalPreds) * 100).toFixed(0)}% of all predictions` : '—'}
                           </div>
                         </div>
                       </div>
 
-                      <div style={{ fontSize: '0.76rem', color: 'var(--admin-text-muted)', lineHeight: '1.5', background: 'rgba(255,255,255,0.02)', padding: '10px 12px', borderRadius: '8px', border: '1px solid var(--admin-border-subtle)' }}>
-                        ℹ Telemetry updates continuously as physicians run assessments and inferences in the clinical portal.
+                      <div className="admin-telemetry-note">
+                        <Info size={14} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px', color: 'var(--admin-blue)' }} />
+                        <span>Telemetry reflects stored SQL counts only and updates when physicians run assessments in the clinical portal.</span>
                       </div>
                     </div>
                   </section>
@@ -914,7 +997,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                                 <tr key={doc.doctor_id}>
                                   <td style={{ fontWeight: 700 }}>{doc.full_name}</td>
                                   <td style={{ color: 'var(--admin-text-muted)', fontSize: '0.78rem' }}>{doc.email}</td>
-                                  <td style={{ color: 'var(--admin-text-subtle)', fontSize: '0.76rem' }}>
+                                  <td className="np-tabular" style={{ color: 'var(--admin-text-subtle)', fontSize: '0.76rem' }}>
                                     {formatDate(doc.created_at).split(',')[0]}
                                   </td>
                                   <td>
@@ -968,26 +1051,14 @@ export default function AdminDashboard({ onExitAdmin }) {
                         {recentActivity?.recently_logged_in?.length > 0 ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                             {recentActivity.recently_logged_in.slice(0, 3).map((act) => (
-                              <div
-                                key={act.doctor_id}
-                                style={{
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'center',
-                                  padding: '8px 12px',
-                                  background: 'rgba(255,255,255,0.02)',
-                                  borderRadius: '8px',
-                                  border: '1px solid var(--admin-border-subtle)',
-                                  fontSize: '0.82rem',
-                                }}
-                              >
+                              <div key={act.doctor_id} className="admin-activity-row">
                                 <div>
                                   <strong style={{ color: 'var(--admin-text-main)' }}>{act.full_name}</strong>
                                   <span style={{ fontSize: '0.74rem', color: 'var(--admin-text-muted)', marginLeft: '6px' }}>
                                     ({act.username || 'dr_physician'})
                                   </span>
                                 </div>
-                                <div style={{ fontSize: '0.74rem', color: 'var(--admin-blue)', fontWeight: 600 }}>
+                                <div className="np-tabular" style={{ fontSize: '0.74rem', color: 'var(--admin-blue)', fontWeight: 600 }}>
                                   {act.last_login ? formatDate(act.last_login) : 'Active session'}
                                 </div>
                               </div>
@@ -1006,19 +1077,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                         {recentActivity?.recent_verifications?.length > 0 ? (
                           <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                             {recentActivity.recent_verifications.slice(0, 2).map((v) => (
-                              <div
-                                key={v.doctor_id}
-                                style={{
-                                  display: 'flex',
-                                  justifyContent: 'space-between',
-                                  alignItems: 'center',
-                                  padding: '8px 12px',
-                                  background: 'rgba(255,255,255,0.02)',
-                                  borderRadius: '8px',
-                                  border: '1px solid var(--admin-border-subtle)',
-                                  fontSize: '0.82rem',
-                                }}
-                              >
+                              <div key={v.doctor_id} className="admin-activity-row">
                                 <div>
                                   <strong style={{ color: 'var(--admin-text-main)' }}>{v.full_name}</strong>
                                   <span style={{ fontSize: '0.74rem', color: 'var(--admin-text-muted)', marginLeft: '6px' }}>
@@ -1272,8 +1331,9 @@ export default function AdminDashboard({ onExitAdmin }) {
                           <h3 style={{ margin: 0, fontSize: '1.15rem', color: 'var(--admin-text-main)', fontWeight: 800 }}>
                             {doc.full_name}
                           </h3>
-                          <span className={`admin-status-pill ${doc.email_verified ? 'approved' : 'pending'}`}>
-                            {doc.email_verified ? '✓ Email Verified' : '⚠ Email Unverified'}
+                          <span className={`admin-status-pill ${doc.email_verified ? 'approved' : 'pending'}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                            {doc.email_verified ? <Check size={12} aria-hidden="true" /> : <AlertTriangle size={12} aria-hidden="true" />}
+                            <span>{doc.email_verified ? 'Email Verified' : 'Email Unverified'}</span>
                           </span>
                           <span className={`admin-status-pill ${doc.verification_status?.toLowerCase()}`}>
                             Status: {doc.verification_status}
@@ -1325,7 +1385,7 @@ export default function AdminDashboard({ onExitAdmin }) {
                             onClick={() => handleViewDocument(doc)}
                             style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                           >
-                            <span>📄</span>
+                            <FileText size={14} aria-hidden="true" />
                             <span>View Certificate</span>
                           </button>
                         )}
@@ -1630,8 +1690,9 @@ export default function AdminDashboard({ onExitAdmin }) {
                   </div>
                 ))}
 
-                <div style={{ marginTop: '1.25rem', padding: '10px 14px', borderRadius: '8px', background: 'var(--admin-blue-light)', border: '1px solid var(--admin-blue-border)', fontSize: '0.76rem', color: 'var(--admin-blue)' }}>
-                  💡 Cross-validation metrics are measured across 5 random validation splits and serve to quantify baseline ML performance. Real-time patient predictions compute risk independently using standardized input weights.
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '8px', marginTop: '1.25rem', padding: '10px 14px', borderRadius: '8px', background: 'var(--admin-blue-light)', border: '1px solid var(--admin-blue-border)', fontSize: '0.76rem', color: 'var(--admin-blue)' }}>
+                  <Lightbulb size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span>Cross-validation metrics are measured across 10 stratified validation folds to benchmark baseline ML architectures. Live clinical predictions run exclusively on the calibrated Logistic Regression pipeline.</span>
                 </div>
               </div>
             </div>
@@ -1642,22 +1703,21 @@ export default function AdminDashboard({ onExitAdmin }) {
       {/* ──────────────────────────────────────────────────────────────────────────
           MODAL 1: DOCTOR FULL PROFILE DETAIL MODAL
       ────────────────────────────────────────────────────────────────────────── */}
-      {detailModalOpen && selectedDoctor && (
-        <div className="admin-modal-overlay" onClick={() => setDetailModalOpen(false)}>
-          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-labelledby="detail-modal-title">
+      <ModalDialog
+        open={Boolean(detailModalOpen && selectedDoctor)}
+        onClose={() => setDetailModalOpen(false)}
+        titleId="detail-modal-title"
+        maxWidth="580px"
+        className="admin-modal-card"
+      >
+        {selectedDoctor && (
+          <>
             <div className="admin-modal-header">
               <div>
                 <h3 id="detail-modal-title">Physician Profile &amp; Credentials</h3>
                 <span>Doctor ID: <code>{selectedDoctor.doctor_id}</code></span>
               </div>
-              <button
-                type="button"
-                className="admin-modal-close-btn"
-                onClick={() => setDetailModalOpen(false)}
-                aria-label="Close modal"
-              >
-                &times;
-              </button>
+              <ModalCloseButton onClick={() => setDetailModalOpen(false)} label="Close physician profile modal" />
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '14px', fontSize: '0.86rem', color: 'var(--admin-text-main)' }}>
@@ -1698,8 +1758,9 @@ export default function AdminDashboard({ onExitAdmin }) {
 
               <div>
                 <span style={{ color: 'var(--admin-text-subtle)', fontSize: '0.74rem', display: 'block', textTransform: 'uppercase', fontWeight: 700 }}>Email Verification</span>
-                <span style={{ color: selectedDoctor.email_verified ? 'var(--admin-emerald)' : 'var(--admin-amber)', fontWeight: 700 }}>
-                  {selectedDoctor.email_verified ? '✓ Verified' : '⚠ Unverified'}
+                <span style={{ color: selectedDoctor.email_verified ? 'var(--admin-emerald)' : 'var(--admin-amber)', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                  {selectedDoctor.email_verified ? <Check size={14} aria-hidden="true" /> : <AlertTriangle size={14} aria-hidden="true" />}
+                  <span>{selectedDoctor.email_verified ? 'Verified' : 'Unverified'}</span>
                 </span>
               </div>
 
@@ -1750,8 +1811,10 @@ export default function AdminDashboard({ onExitAdmin }) {
                   type="button"
                   className="admin-btn-secondary"
                   onClick={() => { setDetailModalOpen(false); handleViewDocument(selectedDoctor); }}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
                 >
-                  📄 View Certificate
+                  <FileText size={14} aria-hidden="true" />
+                  <span>View Certificate</span>
                 </button>
               )}
               <button
@@ -1762,26 +1825,44 @@ export default function AdminDashboard({ onExitAdmin }) {
                 Close
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
 
       {/* ──────────────────────────────────────────────────────────────────────────
           MODAL 2: APPROVE DOCTOR CONFIRMATION DIALOG
       ────────────────────────────────────────────────────────────────────────── */}
-      {approveModalOpen && selectedDoctor && (
-        <div className="admin-modal-overlay" onClick={() => setApproveModalOpen(false)}>
-          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h3 style={{ margin: '0 0 10px', color: 'var(--admin-emerald)', fontSize: '1.25rem', fontWeight: 800 }}>
-              Approve Physician Credentials
-            </h3>
+      <ModalDialog
+        open={Boolean(approveModalOpen && selectedDoctor)}
+        onClose={() => setApproveModalOpen(false)}
+        titleId="approve-modal-title"
+        maxWidth="520px"
+        className="admin-modal-card"
+      >
+        {selectedDoctor && (
+          <>
+            <div className="admin-modal-header" style={{ marginBottom: '0.75rem' }}>
+              <h3 id="approve-modal-title" style={{ margin: 0, color: 'var(--admin-emerald)', fontSize: '1.25rem', fontWeight: 800 }}>
+                Approve Physician Credentials
+              </h3>
+              <ModalCloseButton onClick={() => setApproveModalOpen(false)} label="Close approval dialog" />
+            </div>
             <p style={{ fontSize: '0.88rem', color: 'var(--admin-text-muted)', lineHeight: '1.5', margin: '0 0 1rem' }}>
               Confirm approval for <strong>Dr. {selectedDoctor.full_name}</strong> ({selectedDoctor.medical_degree}, Reg No: <code>{selectedDoctor.registration_number}</code>).
             </p>
-            <div style={{ background: 'var(--admin-emerald-light)', border: '1px solid var(--admin-emerald-border)', borderRadius: '8px', padding: '12px', fontSize: '0.8rem', color: 'var(--admin-emerald)', marginBottom: '1.25rem' }}>
-              ✓ Status will be updated to <strong>APPROVED</strong><br />
-              ✓ A unique portal username will be generated<br />
-              ✓ An automated approval email with login access details will be dispatched to <strong>{selectedDoctor.email}</strong>
+            <div style={{ display: 'grid', gap: '6px', background: 'var(--admin-emerald-light)', border: '1px solid var(--admin-emerald-border)', borderRadius: '8px', padding: '12px', fontSize: '0.8rem', color: 'var(--admin-emerald)', marginBottom: '1.25rem' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Check size={14} aria-hidden="true" />
+                <span>Status will be updated to <strong>APPROVED</strong></span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Check size={14} aria-hidden="true" />
+                <span>A unique portal username will be generated</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <Check size={14} aria-hidden="true" />
+                <span>An automated approval email with login access details will be dispatched to <strong>{selectedDoctor.email}</strong></span>
+              </div>
             </div>
             <div className="admin-modal-actions">
               <button
@@ -1800,19 +1881,28 @@ export default function AdminDashboard({ onExitAdmin }) {
                 {actionInProgress ? 'Approving…' : 'Confirm & Dispatch Email'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
 
       {/* ──────────────────────────────────────────────────────────────────────────
           MODAL 3: REJECT DOCTOR CONFIRMATION DIALOG
       ────────────────────────────────────────────────────────────────────────── */}
-      {rejectModalOpen && selectedDoctor && (
-        <div className="admin-modal-overlay" onClick={() => setRejectModalOpen(false)}>
-          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h3 style={{ margin: '0 0 10px', color: 'var(--admin-rose)', fontSize: '1.25rem', fontWeight: 800 }}>
-              Reject Registration Application
-            </h3>
+      <ModalDialog
+        open={Boolean(rejectModalOpen && selectedDoctor)}
+        onClose={() => setRejectModalOpen(false)}
+        titleId="reject-modal-title"
+        maxWidth="520px"
+        className="admin-modal-card"
+      >
+        {selectedDoctor && (
+          <>
+            <div className="admin-modal-header" style={{ marginBottom: '0.75rem' }}>
+              <h3 id="reject-modal-title" style={{ margin: 0, color: 'var(--admin-rose)', fontSize: '1.25rem', fontWeight: 800 }}>
+                Reject Registration Application
+              </h3>
+              <ModalCloseButton onClick={() => setRejectModalOpen(false)} label="Close rejection dialog" />
+            </div>
             <p style={{ fontSize: '0.88rem', color: 'var(--admin-text-muted)', margin: '0 0 1rem' }}>
               Enter the clinical or council verification reason for rejecting <strong>Dr. {selectedDoctor.full_name}</strong>:
             </p>
@@ -1834,7 +1924,7 @@ export default function AdminDashboard({ onExitAdmin }) {
               }}
             />
             <div style={{ fontSize: '0.76rem', color: 'var(--admin-text-subtle)', marginTop: '6px', marginBottom: '1.25rem' }}>
-              * This reason will be recorded in the audit log and dispatched directly to the doctor's registered email.
+              * This reason will be recorded in the audit log and dispatched directly to the doctor&apos;s registered email.
             </div>
             <div className="admin-modal-actions">
               <button
@@ -1853,24 +1943,37 @@ export default function AdminDashboard({ onExitAdmin }) {
                 {actionInProgress ? 'Rejecting…' : 'Confirm Rejection'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
 
       {/* ──────────────────────────────────────────────────────────────────────────
           MODAL 4: SUSPEND / ACTIVATE CONFIRMATION DIALOG (Phase 5 Requirement)
       ────────────────────────────────────────────────────────────────────────── */}
-      {suspendModalOpen && doctorToToggle && (
-        <div className="admin-modal-overlay" onClick={() => setSuspendModalOpen(false)}>
-          <div className="admin-modal-card" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
-            <h3 style={{
-              margin: '0 0 10px',
-              color: doctorToToggle.is_active ? 'var(--admin-rose)' : 'var(--admin-emerald)',
-              fontSize: '1.25rem',
-              fontWeight: 800,
-            }}>
-              {doctorToToggle.is_active ? 'Suspend Physician Account' : 'Reactivate Physician Account'}
-            </h3>
+      <ModalDialog
+        open={Boolean(suspendModalOpen && doctorToToggle)}
+        onClose={() => setSuspendModalOpen(false)}
+        titleId="suspend-modal-title"
+        role="alertdialog"
+        maxWidth="520px"
+        className="admin-modal-card"
+      >
+        {doctorToToggle && (
+          <>
+            <div className="admin-modal-header" style={{ marginBottom: '0.75rem' }}>
+              <h3
+                id="suspend-modal-title"
+                style={{
+                  margin: 0,
+                  color: doctorToToggle.is_active ? 'var(--admin-rose)' : 'var(--admin-emerald)',
+                  fontSize: '1.25rem',
+                  fontWeight: 800,
+                }}
+              >
+                {doctorToToggle.is_active ? 'Suspend Physician Account' : 'Reactivate Physician Account'}
+              </h3>
+              <ModalCloseButton onClick={() => setSuspendModalOpen(false)} label="Close account status dialog" />
+            </div>
             <p style={{ fontSize: '0.88rem', color: 'var(--admin-text-muted)', lineHeight: '1.5', margin: '0 0 1rem' }}>
               Are you sure you want to {doctorToToggle.is_active ? 'suspend' : 'reactivate'} the clinical access for <strong>Dr. {doctorToToggle.full_name}</strong> ({doctorToToggle.email})?
             </p>
@@ -1884,9 +1987,15 @@ export default function AdminDashboard({ onExitAdmin }) {
               marginBottom: '1.25rem',
             }}>
               {doctorToToggle.is_active ? (
-                <>⚠ <strong>Suspension Impact:</strong> The physician will be prevented from logging in or computing clinical risk predictions until reactivated.</>
+                <span style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                  <AlertTriangle size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span><strong>Suspension Impact:</strong> The physician will be prevented from logging in or computing clinical risk predictions until reactivated.</span>
+                </span>
               ) : (
-                <>✓ <strong>Reactivation Impact:</strong> The physician will regain full access to patient assessments and mortality risk prediction workspaces.</>
+                <span style={{ display: 'flex', alignItems: 'flex-start', gap: '6px' }}>
+                  <Check size={15} aria-hidden="true" style={{ flexShrink: 0, marginTop: '2px' }} />
+                  <span><strong>Reactivation Impact:</strong> The physician will regain full access to patient assessments and mortality risk prediction workspaces.</span>
+                </span>
               )}
             </div>
             <div className="admin-modal-actions">
@@ -1906,55 +2015,50 @@ export default function AdminDashboard({ onExitAdmin }) {
                 {actionInProgress ? 'Processing…' : (doctorToToggle.is_active ? 'Confirm Suspension' : 'Confirm Reactivation')}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </ModalDialog>
 
       {/* ──────────────────────────────────────────────────────────────────────────
           MODAL 5: DOCUMENT VIEWER MODAL
       ────────────────────────────────────────────────────────────────────────── */}
-      {documentModalOpen && (
-        <div className="admin-modal-overlay" onClick={() => setDocumentModalOpen(false)}>
-          <div className="admin-modal-card" style={{ maxWidth: '800px', width: '100%' }} onClick={(e) => e.stopPropagation()}>
-            <div className="admin-modal-header">
-              <div>
-                <h3 style={{ fontSize: '1.15rem' }}>Medical Registration Certificate</h3>
-                <span>{selectedDoctor?.full_name} &bull; Reg: {selectedDoctor?.registration_number}</span>
-              </div>
-              <button
-                type="button"
-                className="admin-modal-close-btn"
-                onClick={() => setDocumentModalOpen(false)}
-                aria-label="Close document"
-              >
-                &times;
-              </button>
-            </div>
-            <div style={{ padding: '1.25rem 0', textAlign: 'center' }}>
-              {documentLoading ? (
-                <div style={{ padding: '3.5rem', color: 'var(--admin-text-muted)' }}>Streaming document securely…</div>
-              ) : documentUrl ? (
-                <iframe
-                  src={documentUrl}
-                  title="Medical Registration Certificate"
-                  style={{ width: '100%', height: '520px', border: '1px solid var(--admin-border-subtle)', borderRadius: '8px', background: '#ffffff' }}
-                />
-              ) : (
-                <div style={{ padding: '3.5rem', color: 'var(--admin-rose)' }}>Document could not be previewed or file is missing on storage disk.</div>
-              )}
-            </div>
-            <div className="admin-modal-actions">
-              <button
-                type="button"
-                className="admin-btn-secondary"
-                onClick={() => setDocumentModalOpen(false)}
-              >
-                Close
-              </button>
-            </div>
+      <ModalDialog
+        open={Boolean(documentModalOpen)}
+        onClose={() => setDocumentModalOpen(false)}
+        titleId="doc-modal-title"
+        maxWidth="800px"
+        className="admin-modal-card"
+      >
+        <div className="admin-modal-header">
+          <div>
+            <h3 id="doc-modal-title" style={{ fontSize: '1.15rem' }}>Medical Registration Certificate</h3>
+            <span>{selectedDoctor?.full_name} &bull; Reg: {selectedDoctor?.registration_number}</span>
           </div>
+          <ModalCloseButton onClick={() => setDocumentModalOpen(false)} label="Close certificate preview" />
         </div>
-      )}
+        <div style={{ padding: '1.25rem 0', textAlign: 'center' }}>
+          {documentLoading ? (
+            <div style={{ padding: '3.5rem', color: 'var(--admin-text-muted)' }}>Streaming document securely…</div>
+          ) : documentUrl ? (
+            <iframe
+              src={documentUrl}
+              title="Medical Registration Certificate"
+              style={{ width: '100%', height: '520px', border: '1px solid var(--admin-border-subtle)', borderRadius: '8px', background: '#ffffff' }}
+            />
+          ) : (
+            <div style={{ padding: '3.5rem', color: 'var(--admin-rose)' }}>Document could not be previewed or file is missing on storage disk.</div>
+          )}
+        </div>
+        <div className="admin-modal-actions">
+          <button
+            type="button"
+            className="admin-btn-secondary"
+            onClick={() => setDocumentModalOpen(false)}
+          >
+            Close
+          </button>
+        </div>
+      </ModalDialog>
     </div>
   )
 }

@@ -89,11 +89,13 @@ def _seed_admin_on_startup() -> None:
     - Silently skips if Argon2id native support is unavailable.
     - Never prints the password to logs.
     """
-    admin_email = os.getenv("ADMIN_EMAIL", "debashish.g333@gmail.com").strip().lower()
-    admin_password = os.getenv("ADMIN_PASSWORD", "admin_debashish123").strip()
+    admin_email = os.getenv("ADMIN_EMAIL", "").strip().lower()
+    admin_password = os.getenv("ADMIN_PASSWORD", "").strip()
     if not admin_email or not admin_password:
         logger.info("Admin auto-seed skipped: ADMIN_EMAIL or ADMIN_PASSWORD not set.")
         return
+
+    force_sync = os.getenv("FORCE_ADMIN_PASSWORD_SYNC", "").strip().lower() in ("true", "1", "yes")
 
     try:
         from auth.security import hash_password
@@ -111,11 +113,12 @@ def _seed_admin_on_startup() -> None:
                 ).first()
 
                 if existing:
-                    existing.password_hash = hashed
+                    if force_sync:
+                        existing.password_hash = hashed
                     existing.username = admin_username
                     existing.is_active = True
                     db.commit()
-                    logger.info(f"[startup] Administrator synced ({engine.dialect.name}): {admin_email}")
+                    logger.info(f"[startup] Administrator verified ({engine.dialect.name}): {admin_email}")
                 else:
                     admin = Administrator(
                         admin_id=str(uuid.uuid4()),
@@ -150,11 +153,17 @@ def _seed_admin_on_startup() -> None:
                 existing = cur.fetchone()
                 now_str = datetime.now(timezone.utc).isoformat()
                 if existing:
-                    cur.execute(
-                        "UPDATE Administrators SET password_hash=?, username=?, full_name=?, is_active=1 WHERE email=?",
-                        (hashed, admin_username, admin_full_name, admin_email),
-                    )
-                    logger.info(f"[startup] Administrator synced (SQLite): {admin_email}")
+                    if force_sync:
+                        cur.execute(
+                            "UPDATE Administrators SET password_hash=?, username=?, full_name=?, is_active=1 WHERE email=?",
+                            (hashed, admin_username, admin_full_name, admin_email),
+                        )
+                    else:
+                        cur.execute(
+                            "UPDATE Administrators SET username=?, full_name=?, is_active=1 WHERE email=?",
+                            (admin_username, admin_full_name, admin_email),
+                        )
+                    logger.info(f"[startup] Administrator verified (SQLite): {admin_email}")
                 else:
                     cur.execute(
                         """INSERT INTO Administrators
@@ -406,13 +415,10 @@ def get_auth_doctor(
     authorization: Optional[str] = Header(None, description="Bearer <doctor_access_token>"),
 ):
     """
-    Authenticate physician or administrator if Bearer token is provided.
-    If a Bearer token is provided, strictly enforces verification (invalid/expired tokens raise 401).
-    If no authorization header is provided, returns None for educational baseline inference.
+    Require an authenticated, authorized physician or administrator Bearer token.
+    Never permits unauthenticated prediction requests.
     """
-    if not authorization:
-        return None
-    if not isinstance(authorization, str) or not authorization.startswith("Bearer "):
+    if not authorization or not isinstance(authorization, str) or not authorization.startswith("Bearer "):
         raise HTTPException(
             status_code=401,
             detail="Physician authorization required. Expected 'Bearer <token>'.",

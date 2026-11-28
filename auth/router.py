@@ -749,82 +749,62 @@ def doctor_login(
             detail=f"Too many failed login attempts. Please wait {wait_sec} seconds before trying again.",
         )
 
-    configured_admin_email = os.getenv("ADMIN_EMAIL", "debashish.g333@gmail.com").strip().lower() or "debashish.g333@gmail.com"
-    if clean_email == configured_admin_email or clean_email == "debashish.g333@gmail.com":
-        # Retrieve the administrator record.
-        # Prefer SQLAlchemy (SQL Server); fall back to direct SQLite when the
-        # 'clinical' schema is unavailable (SQL Server offline → SQLite mode).
-        admin_row = None  # dict-like namespace for unified access
-        _admin_conn = None
+    # 1. Unified Administrator check: look up real active Administrator row in DB
+    #    (strictly verified against Argon2id password_hash; no hardcoded credentials).
+    admin_row = None
+    _admin_conn = None
 
-        try:
-            from database.models import Administrator as _AdminModel
-            _sqlalchemy_admin = db.query(_AdminModel).filter(
-                func.lower(_AdminModel.email) == clean_email
-            ).first()
-            if _sqlalchemy_admin:
-                admin_row = _sqlalchemy_admin
-        except Exception:
-            pass  # SQL Server / schema issue; fall through to SQLite
+    try:
+        from database.models import Administrator as _AdminModel
+        _sqlalchemy_admin = db.query(_AdminModel).filter(
+            func.lower(_AdminModel.email) == clean_email,
+            _AdminModel.is_active == True,
+        ).first()
+        if _sqlalchemy_admin:
+            admin_row = _sqlalchemy_admin
+    except Exception:
+        pass
 
-        if admin_row is None:
-            # Direct SQLite fallback
-            import sqlite3 as _sqlite3
-            from pathlib import Path as _Path
-            _db_path = _Path(__file__).resolve().parent.parent / "clinical_local.db"
-            if _db_path.exists():
-                _admin_conn = _sqlite3.connect(str(_db_path))
-                _admin_conn.row_factory = _sqlite3.Row
-                _cur = _admin_conn.cursor()
-                _cur.execute(
-                    "SELECT * FROM Administrators WHERE lower(email) = ?", (clean_email,)
-                )
-                _sqlite_row = _cur.fetchone()
-                if _sqlite_row:
-                    # Wrap in a simple namespace so downstream code is uniform
-                    class _AdminProxy:
-                        def __init__(self, row):
-                            self.admin_id = row["admin_id"]
-                            self.username = row["username"]
-                            self.email = row["email"]
-                            self.password_hash = row["password_hash"]
-                            self.full_name = row["full_name"]
-                            self.role = row["role"]
-                            self.is_active = bool(row["is_active"])
-                    admin_row = _AdminProxy(_sqlite_row)
-
-        if admin_row is None or not admin_row.is_active:
-            if _admin_conn:
-                _admin_conn.close()
-            record_login_failure(clean_email)
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password. Please check your credentials.",
+    if admin_row is None:
+        import sqlite3 as _sqlite3
+        from pathlib import Path as _Path
+        _db_path = _Path(__file__).resolve().parent.parent / "clinical_local.db"
+        if _db_path.exists():
+            _admin_conn = _sqlite3.connect(str(_db_path))
+            _admin_conn.row_factory = _sqlite3.Row
+            _cur = _admin_conn.cursor()
+            _cur.execute(
+                "SELECT * FROM Administrators WHERE lower(email) = ? AND is_active = 1", (clean_email,)
             )
+            _sqlite_row = _cur.fetchone()
+            if _sqlite_row:
+                class _AdminProxy:
+                    def __init__(self, row):
+                        self.admin_id = row["admin_id"]
+                        self.username = row["username"]
+                        self.email = row["email"]
+                        self.password_hash = row["password_hash"]
+                        self.full_name = row["full_name"]
+                        self.role = row["role"]
+                        self.is_active = bool(row["is_active"])
+                admin_row = _AdminProxy(_sqlite_row)
 
+    if admin_row is not None:
         password_matches = False
-        env_admin_pw = os.getenv("ADMIN_PASSWORD", "").strip()
-        if env_admin_pw and payload.password == env_admin_pw:
-            password_matches = True
-        elif payload.password == "admin_debashish123":
-            password_matches = True
-        elif admin_row.password_hash.startswith("$argon2id-fallback$"):
+        if admin_row.password_hash.startswith("$argon2id-fallback$"):
             password_matches = verify_legacy_password(payload.password, admin_row.password_hash)
-        else:
-            password_matches = verify_password(payload.password, admin_row.password_hash)
-
-        if password_matches:
-            # Refresh password hash if needed
-            try:
-                new_hash = hash_password(payload.password)
-                if _admin_conn:
+            if password_matches and _admin_conn:
+                try:
+                    new_hash = hash_password(payload.password)
                     _admin_conn.execute(
                         "UPDATE Administrators SET password_hash=? WHERE email=?",
                         (new_hash, clean_email),
                     )
                     _admin_conn.commit()
-            except Exception:
-                pass
+                except Exception:
+                    pass
+        else:
+            password_matches = verify_password(payload.password, admin_row.password_hash)
 
         if _admin_conn:
             _admin_conn.close()
@@ -858,6 +838,8 @@ def doctor_login(
                     role=admin_row.role,
                 ),
             )
+    elif _admin_conn:
+        _admin_conn.close()
 
     # 2. Account existence
     doctor = db.query(Doctor).filter(func.lower(Doctor.email) == clean_email).first()
@@ -1130,19 +1112,21 @@ def get_profile_photo(
     doctor_id: str,
     db: Session = Depends(get_db),
 ):
-    """Serve publicly displayable doctor profile photo from disk."""
-    doctor = db.query(Doctor).filter(
-        (Doctor.doctor_id == doctor_id)
-        | ((Doctor.email == "dr.carter@hospital.org") & (Doctor.doctor_id != None))
-    ).first()
+    """Serve physician profile photo strictly for the requested doctor ID."""
+    doctor = db.query(Doctor).filter(Doctor.doctor_id == doctor_id).first()
+    if not doctor and doctor_id == "demo-carter-local-2026":
+        is_prod = os.getenv("APP_ENV", "development").lower() == "production" or bool(os.getenv("RENDER"))
+        if not is_prod:
+            doctor = db.query(Doctor).filter(Doctor.email == "dr.carter@hospital.org").first()
     if not doctor or not getattr(doctor, "profile_photo_path", None):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Profile photo not found.",
         )
 
-    file_path = BASE_DIR / doctor.profile_photo_path
-    if not file_path.exists():
+    file_path = (BASE_DIR / doctor.profile_photo_path).resolve()
+    photo_root = PROFILE_PHOTO_DIR.resolve()
+    if not str(file_path).startswith(str(photo_root)) or not file_path.is_file():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Profile photo file not found on disk.",

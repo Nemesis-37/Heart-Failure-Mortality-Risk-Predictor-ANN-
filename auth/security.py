@@ -46,8 +46,11 @@ try:
             return False
 
 except ImportError:
-    # Fallback to standard library PBKDF2 with SHA-256 (600,000 iterations)
-    # if argon2-cffi has not yet been installed by pip.
+    import os
+    if os.getenv("APP_ENV", "").strip().lower() == "production" or os.getenv("RENDER"):
+        raise RuntimeError("CRITICAL: argon2-cffi is required for password hashing in production.")
+
+    # Development fallback to standard library PBKDF2 with SHA-256 (never silently enabled in production)
     import hashlib
     import hmac
     import secrets

@@ -1,799 +1,1218 @@
-import React, { useState, useEffect } from 'react'
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { motion } from 'motion/react'
+import {
+  Activity,
+  ArrowRight,
+  BarChart3,
+  BookOpen,
+  ClipboardCheck,
+  ClipboardList,
+  Clock,
+  FilePlus2,
+  Gauge,
+  HeartHandshake,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Stethoscope,
+} from 'lucide-react'
 import { authorizedFetch } from '../apiConfig.js'
 import { getAssessments, getPredictions } from '../services/assessmentStore.js'
+import {
+  buildSwrKey,
+  getDoctorCacheScope,
+  readSwrCache,
+  writeSwrCache,
+} from '../utils/swrCache.js'
+import { prefetchRoute } from '../utils/prefetch.js'
+import {
+  DataTableShell,
+  EmptyState,
+  ErrorState,
+  GlassCard,
+  MetricCard,
+  PrimaryButton,
+  SecondaryButton,
+  SectionHeader,
+  SegmentedTabs,
+  SkeletonBlock,
+  StatusBadge,
+  WorkflowCard,
+} from '../components/ui/index.js'
 
-function fetchWithAuth(path) {
-  return authorizedFetch(path)
+const WORKFLOW_STEPS = [
+  {
+    step: 1,
+    title: 'Enter Clinical Biomarkers',
+    description: 'Record demographics, laboratory assays, and comorbidity history across 11 baseline input features.',
+    actionLabel: 'Open Input Form',
+    target: 'prediction',
+    icon: FilePlus2,
+  },
+  {
+    step: 2,
+    title: 'Execute Risk Assessment',
+    description: 'Validate every biomarker threshold and submit securely to the production Logistic Regression pipeline.',
+    actionLabel: 'Run Evaluation',
+    target: 'prediction',
+    icon: Activity,
+  },
+  {
+    step: 3,
+    title: 'Review Risk Estimates',
+    description: 'Inspect predicted mortality risk percentage relative to the 0.50 decision boundary and review audit logs.',
+    actionLabel: 'View History',
+    target: 'history',
+    icon: Gauge,
+  },
+  {
+    step: 4,
+    title: 'Understand Contributing Factors',
+    description: 'Examine ranked patient-specific feature contributions computed from standardized Logistic Regression weights.',
+    actionLabel: 'Inspect Factors',
+    target: 'prediction',
+    icon: BarChart3,
+  },
+  {
+    step: 5,
+    title: 'Patient Support and Guidance',
+    description: 'Access structured six-domain preventive cardiology checklists and export customized patient education PDFs.',
+    actionLabel: 'Counselling Guide',
+    target: 'counselling',
+    icon: HeartHandshake,
+  },
+  {
+    step: 6,
+    title: 'Biomarker Guide',
+    description: 'Verify cohort normal ranges, laboratory units, and variable definitions from the UCI heart failure study.',
+    actionLabel: 'Open Guide',
+    target: 'parameters',
+    icon: BookOpen,
+  },
+]
+
+const ACTIVITY_RANGE_OPTIONS = [
+  { id: '7d', label: 'Latest 7 Days' },
+  { id: '14d', label: 'Up to 14 Days' },
+]
+
+function formatShortDay(dayStr) {
+  try {
+    const d = new Date(`${dayStr}T00:00:00Z`)
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' })
+  } catch {
+    return dayStr
+  }
+}
+
+function formatTableDate(dateStr) {
+  if (!dateStr) return '—'
+  try {
+    return new Date(dateStr).toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: 'numeric',
+    })
+  } catch {
+    return String(dateStr)
+  }
+}
+
+function getTimeGreeting(dateObj) {
+  const h = dateObj.getHours()
+  if (h < 12) return 'Good morning'
+  if (h < 17) return 'Good afternoon'
+  return 'Good evening'
+}
+
+function buildAnalyticsFromRecords(assessmentsList, predictionsList, remoteStats, timelineWindow = 7) {
+  const totalAssessments = remoteStats?.total_assessments ?? assessmentsList.length
+  const totalPredictions = remoteStats?.total_predictions ?? predictionsList.length
+  const elevatedCount =
+    remoteStats?.class_1_predictions ??
+    predictionsList.filter((p) => Number(p.predictedClass ?? p.predicted_class) === 1).length
+
+  const probs = predictionsList
+    .map((p) => Number(p.predictedProbability ?? p.predicted_probability))
+    .filter((n) => Number.isFinite(n))
+
+  const avgRiskPct = probs.length > 0 ? (probs.reduce((a, b) => a + b, 0) / probs.length) * 100 : null
+
+  // Stratified bands matching CardioPredict RiskIndicator thresholds (<35%, 35–49.9%, >=50%)
+  const lowBand = probs.filter((p) => p < 0.35).length
+  const modBand = probs.filter((p) => p >= 0.35 && p < 0.5).length
+  const highBand = probs.filter((p) => p >= 0.5).length
+
+  // Count distinct recorded patient reference identifiers & pending evaluations
+  const patientRefSet = new Set()
+  let pendingAssessments = 0
+  assessmentsList.forEach((a) => {
+    const ref = (a.patient_reference || a.patient_reference_id || a.patientReferenceId || '').trim()
+    if (ref) patientRefSet.add(ref)
+    if (a.predicted_class === null || a.predicted_class === undefined) {
+      if (a.predictedClass === null || a.predictedClass === undefined) {
+        pendingAssessments += 1
+      }
+    }
+  })
+
+  // Activity by actual recorded date
+  const dateCounts = new Map()
+  const addDatePoint = (iso, kind) => {
+    if (!iso) return
+    const d = new Date(iso)
+    if (Number.isNaN(d.getTime())) return
+    const dayKey = d.toISOString().slice(0, 10)
+    const cur = dateCounts.get(dayKey) || { date: dayKey, assessments: 0, predictions: 0 }
+    if (kind === 'asm') cur.assessments += 1
+    else cur.predictions += 1
+    dateCounts.set(dayKey, cur)
+  }
+
+  assessmentsList.forEach((a) => addDatePoint(a.createdAt || a.created_at, 'asm'))
+  predictionsList.forEach((p) => addDatePoint(p.createdAt || p.created_at, 'pred'))
+
+  const sortedTimeline = Array.from(dateCounts.values()).sort((a, b) => a.date.localeCompare(b.date))
+  const timeline = sortedTimeline.slice(-timelineWindow)
+
+  const periodLabel =
+    timeline.length >= 2
+      ? `${formatShortDay(timeline[0].date)} – ${formatShortDay(timeline[timeline.length - 1].date)}`
+      : timeline.length === 1
+        ? formatShortDay(timeline[0].date)
+        : 'No records'
+
+  return {
+    totalAssessments,
+    totalPredictions,
+    elevatedCount,
+    avgRiskPct,
+    avgSampleCount: probs.length,
+    lowBand,
+    modBand,
+    highBand,
+    totalProbs: probs.length,
+    distinctPatientsCount: patientRefSet.size,
+    pendingAssessments,
+    totalActiveDays: sortedTimeline.length,
+    timeline,
+    periodLabel,
+  }
 }
 
 export default function DashboardHome({ doctorUser, onNavigate }) {
-  const cleanDoctorName = (doctorUser?.name || 'Doctor')
+  const cleanDoctorName = (doctorUser?.name || doctorUser?.full_name || 'Doctor')
     .replace(/^Dr\.\s*Dr\.\s*/i, 'Dr. ')
     .replace(/^Dr\.\s*Dr\b/i, 'Dr. ')
 
-  const todayFormatted = new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
-    day: 'numeric',
-  })
+  const cleanRole = doctorUser?.role || 'Attending Physician'
+  const cleanSpecialty = doctorUser?.specialty || null
+  const cleanLicense = doctorUser?.licenseNumber || doctorUser?.license_number || null
 
-  const [stats, setStats] = useState(null)
-  const [recentAssessments, setRecentAssessments] = useState([])
-  const [recentPredictions, setRecentPredictions] = useState([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    let cancelled = false
-
-    const buildLocalFallback = () => {
-      const localAsms = getAssessments()
-      const localPreds = getPredictions()
-      const lrCnt = localPreds.filter((p) => !String(p.modelName || '').includes('Neural') && !String(p.modelName || '').includes('ANN')).length
-      const annCnt = localPreds.filter((p) => String(p.modelName || '').includes('Neural') || String(p.modelName || '').includes('ANN')).length
-      const c1 = localPreds.filter((p) => Number(p.predictedClass) === 1).length
-      const c0 = localPreds.length - c1
-      return {
-        stats: {
-          total_assessments: localAsms.length,
-          total_predictions: localPreds.length,
-          logistic_regression_predictions: lrCnt,
-          ann_predictions: annCnt,
-          class_0_predictions: c0,
-          class_1_predictions: c1,
-        },
-        recentAsms: localAsms.slice(0, 5).map((a) => ({
-          assessment_id: a.assessmentCode || a.id,
-          patient_reference: a.patientReferenceId,
-          created_at: a.createdAt,
-          prediction_count: a.predictedProbability !== null && a.predictedProbability !== undefined ? 1 : 0,
-        })),
-        recentPreds: localPreds.slice(0, 5).map((p) => ({
-          prediction_id: p.predictionCode || p.id,
-          assessment_id: p.assessmentCode || p.assessmentId || '—',
-          model_name: p.modelName,
-          predicted_class: p.predictedClass,
-          predicted_label: p.predictedLabel,
-          predicted_probability: p.predictedProbability,
-          created_at: p.createdAt,
-        })),
-      }
-    }
-
-    async function loadDashboard() {
-      const fallback = buildLocalFallback()
-      try {
-        const [summaryRes, recentAsmRes, recentPredRes] = await Promise.all([
-          fetchWithAuth('/dashboard/summary'),
-          fetchWithAuth('/dashboard/recent-assessments'),
-          fetchWithAuth('/dashboard/recent-predictions'),
-        ])
-        if (cancelled) return
-
-        let remoteStats = null
-        let remoteAsms = []
-        let remotePreds = []
-
-        if (summaryRes.ok) {
-          remoteStats = await summaryRes.json()
-        }
-        if (recentAsmRes.ok) {
-          const data = await recentAsmRes.json()
-          remoteAsms = Array.isArray(data) ? data.slice(0, 5) : []
-        }
-        if (recentPredRes.ok) {
-          const data = await recentPredRes.json()
-          remotePreds = Array.isArray(data) ? data.slice(0, 5) : []
-        }
-
-        const hasRemoteRecords = remoteStats && (remoteStats.total_assessments > 0 || remoteStats.total_predictions > 0)
-        setStats(hasRemoteRecords ? remoteStats : fallback.stats)
-        setRecentAssessments(remoteAsms.length > 0 ? remoteAsms : fallback.recentAsms)
-        setRecentPredictions(remotePreds.length > 0 ? remotePreds : fallback.recentPreds)
-      } catch (err) {
-        console.warn('Dashboard data fetch error:', err)
-        if (!cancelled) {
-          setStats(fallback.stats)
-          setRecentAssessments(fallback.recentAsms)
-          setRecentPredictions(fallback.recentPreds)
-        }
-      } finally {
-        if (!cancelled) setLoading(false)
-      }
-    }
-    loadDashboard()
-    return () => { cancelled = true }
-  }, [])
-
-  const totalAssessments = stats?.total_assessments ?? 0
-  const totalPredictions = stats?.total_predictions ?? 0
-  const lrPredictions = stats?.logistic_regression_predictions ?? 0
-  const annPredictions = stats?.ann_predictions ?? 0
-
-  const formatDate = (dateStr) => {
-    if (!dateStr) return '—'
-    try {
-      return new Date(dateStr).toLocaleString('en-US', {
+  const todayFormatted = useMemo(
+    () =>
+      new Date().toLocaleDateString('en-US', {
+        weekday: 'long',
         month: 'short',
         day: 'numeric',
         year: 'numeric',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
-    } catch {
-      return dateStr
+      }),
+    []
+  )
+
+  const [greeting, setGreeting] = useState('Welcome back')
+  useEffect(() => {
+    let active = true
+    Promise.resolve().then(() => {
+      if (active) setGreeting(getTimeGreeting(new Date()))
+    })
+    return () => {
+      active = false
     }
-  }
+  }, [])
+
+  const doctorScope = getDoctorCacheScope(doctorUser)
+  const activeScopeRef = useRef(doctorScope)
+  const requestSeqRef = useRef(0)
+  useEffect(() => {
+    activeScopeRef.current = doctorScope
+  }, [doctorScope])
+
+  const cacheKey = buildSwrKey(doctorScope, 'dashboard_overview_v2')
+  const cachedEntry = useMemo(() => readSwrCache(cacheKey), [cacheKey])
+
+  const [stats, setStats] = useState(cachedEntry.data?.stats || null)
+  const [recentAssessments, setRecentAssessments] = useState(cachedEntry.data?.recentAsms || [])
+  const [recentPredictions, setRecentPredictions] = useState(cachedEntry.data?.recentPreds || [])
+  const [allAssessments, setAllAssessments] = useState(cachedEntry.data?.allAsms || [])
+  const [allPredictions, setAllPredictions] = useState(cachedEntry.data?.allPreds || [])
+  const [loading, setLoading] = useState(!cachedEntry.hit)
+  const [refreshing, setRefreshing] = useState(false)
+  const [syncError, setSyncError] = useState(null)
+  const [dataSourceMode, setDataSourceMode] = useState(cachedEntry.hit ? 'cached' : 'loading')
+  const [timelineRange, setTimelineRange] = useState('7d')
+  const [activeDay, setActiveDay] = useState(null)
+
+  const buildLocalFallback = useCallback((reqScope) => {
+    const localAsms = getAssessments(reqScope)
+    const localPreds = getPredictions(reqScope)
+    const c1 = localPreds.filter((p) => Number(p.predictedClass) === 1).length
+    const c0 = localPreds.length - c1
+    return {
+      stats: {
+        total_assessments: localAsms.length,
+        total_predictions: localPreds.length,
+        class_0_predictions: c0,
+        class_1_predictions: c1,
+      },
+      recentAsms: localAsms.slice(0, 5).map((a) => ({
+        assessment_id: a.assessmentCode || a.id,
+        patient_reference: a.patientReferenceId,
+        created_at: a.createdAt,
+        prediction_count: a.predictedProbability !== null && a.predictedProbability !== undefined ? 1 : 0,
+      })),
+      recentPreds: localPreds.slice(0, 5).map((p) => ({
+        prediction_id: p.predictionCode || p.id,
+        assessment_id: p.assessmentCode || p.assessmentId || '—',
+        patient_reference: p.patientReferenceId || null,
+        model_name: p.modelName,
+        predicted_class: p.predictedClass,
+        predicted_probability: p.predictedProbability,
+        created_at: p.createdAt,
+      })),
+      allAsms: localAsms,
+      allPreds: localPreds,
+    }
+  }, [])
+
+  const loadDashboard = useCallback(
+    async ({ manualRefresh = false } = {}) => {
+      const reqScope = doctorScope
+      const reqKey = cacheKey
+      const seq = ++requestSeqRef.current
+      await Promise.resolve()
+
+      const token =
+        typeof localStorage !== 'undefined'
+          ? localStorage.getItem('cardiopredict_access_token')
+          : null
+
+      if (!token || !reqScope || reqScope === 'anon') {
+        if (seq !== requestSeqRef.current || activeScopeRef.current !== reqScope) return
+        setDataSourceMode('error')
+        setSyncError('Physician authentication is required to view live dashboard records.')
+        setStats(null)
+        setRecentAssessments([])
+        setRecentPredictions([])
+        setAllAssessments([])
+        setAllPredictions([])
+        setLoading(false)
+        setRefreshing(false)
+        return
+      }
+
+      if (manualRefresh) {
+        setRefreshing(true)
+      }
+      setSyncError(null)
+      const fallback = buildLocalFallback(reqScope)
+
+      try {
+        const results = await Promise.allSettled([
+          authorizedFetch('/dashboard/summary'),
+          authorizedFetch('/dashboard/recent-assessments'),
+          authorizedFetch('/dashboard/recent-predictions'),
+          authorizedFetch('/api/assessments?limit=100'),
+          authorizedFetch('/api/history'),
+        ])
+
+        if (seq !== requestSeqRef.current || activeScopeRef.current !== reqScope) return
+
+        const [summaryRes, recentAsmRes, recentPredRes, fullAsmRes, historyRes] = results.map((r) =>
+          r.status === 'fulfilled' ? r.value : null
+        )
+
+        const authDenied = [summaryRes, recentAsmRes, recentPredRes, fullAsmRes, historyRes].some(
+          (r) => r && (r.status === 401 || r.status === 403)
+        )
+        if (authDenied) {
+          setDataSourceMode('error')
+          setSyncError(
+            'Your clinical session expired or was unauthorized. Sign in again to access patient telemetry.'
+          )
+          setStats(null)
+          setRecentAssessments([])
+          setRecentPredictions([])
+          setAllAssessments([])
+          setAllPredictions([])
+          return
+        }
+
+        const summaryOk = Boolean(summaryRes?.ok)
+        const remoteStats = summaryOk ? await summaryRes.json() : null
+        const remoteAsms = recentAsmRes?.ok ? await recentAsmRes.json() : null
+        const remotePreds = recentPredRes?.ok ? await recentPredRes.json() : null
+        const remoteFullAsms = fullAsmRes?.ok ? await fullAsmRes.json() : null
+        const remoteHistory = historyRes?.ok ? await historyRes.json() : null
+
+        if (seq !== requestSeqRef.current || activeScopeRef.current !== reqScope) return
+
+        const isLiveApi = summaryOk || Array.isArray(remoteFullAsms)
+        if (!isLiveApi) {
+          setDataSourceMode('local-fallback')
+          setSyncError(
+            'Unable to reach the telemetry server right now. Showing local session storage data where available.'
+          )
+        } else {
+          setDataSourceMode('live')
+        }
+
+        const resolvedPayload = isLiveApi
+          ? {
+              stats: remoteStats || {
+                total_assessments: Array.isArray(remoteFullAsms) ? remoteFullAsms.length : 0,
+                total_predictions: Array.isArray(remoteHistory) ? remoteHistory.length : 0,
+                class_0_predictions: Array.isArray(remoteHistory)
+                  ? remoteHistory.filter((p) => Number(p.predicted_class) === 0).length
+                  : 0,
+                class_1_predictions: Array.isArray(remoteHistory)
+                  ? remoteHistory.filter((p) => Number(p.predicted_class) === 1).length
+                  : 0,
+              },
+              recentAsms: Array.isArray(remoteAsms) ? remoteAsms.slice(0, 5) : [],
+              recentPreds: Array.isArray(remotePreds) ? remotePreds.slice(0, 5) : [],
+              allAsms: Array.isArray(remoteFullAsms) ? remoteFullAsms : [],
+              allPreds: Array.isArray(remoteHistory) ? remoteHistory : [],
+            }
+          : fallback
+
+        writeSwrCache(reqKey, resolvedPayload)
+        setStats(resolvedPayload.stats)
+        setRecentAssessments(resolvedPayload.recentAsms)
+        setRecentPredictions(resolvedPayload.recentPreds)
+        setAllAssessments(resolvedPayload.allAsms)
+        setAllPredictions(resolvedPayload.allPreds)
+      } catch (err) {
+        if (seq !== requestSeqRef.current || activeScopeRef.current !== reqScope) return
+        console.warn('Dashboard data fetch notice:', err)
+        setDataSourceMode('local-fallback')
+        setSyncError('Connection interrupted while syncing clinical metrics. Displaying local workspace cache.')
+        setStats(fallback.stats)
+        setRecentAssessments(fallback.recentAsms)
+        setRecentPredictions(fallback.recentPreds)
+        setAllAssessments(fallback.allAsms)
+        setAllPredictions(fallback.allPreds)
+      } finally {
+        if (seq === requestSeqRef.current && activeScopeRef.current === reqScope) {
+          setLoading(false)
+          setRefreshing(false)
+        }
+      }
+    },
+    [buildLocalFallback, cacheKey, doctorScope]
+  )
+
+  useEffect(() => {
+    let active = true
+    Promise.resolve().then(() => {
+      if (active) void loadDashboard()
+    })
+    return () => {
+      active = false
+    }
+  }, [loadDashboard])
+
+  const analytics = useMemo(
+    () => buildAnalyticsFromRecords(allAssessments, allPredictions, stats, timelineRange === '14d' ? 14 : 7),
+    [allAssessments, allPredictions, stats, timelineRange]
+  )
+
+  // Lookup permitted patient references and friendly codes for Recent Predictions
+  const lookupMaps = useMemo(() => {
+    const refByAsmId = new Map()
+    const codeByAsmId = new Map()
+    const predMetaById = new Map()
+
+    allAssessments.forEach((a) => {
+      const id = String(a.assessment_id || a.id || '')
+      const ref = a.patient_reference || a.patient_reference_id || a.patientReferenceId || null
+      const code = a.assessment_code || a.assessmentCode || null
+      if (id && ref) refByAsmId.set(id, ref)
+      if (id && code) codeByAsmId.set(id, code)
+    })
+
+    allPredictions.forEach((p) => {
+      const pid = String(p.id || p.prediction_id || p.predictionCode || '')
+      const ref = p.patient_reference_id || p.patientReferenceId || refByAsmId.get(String(p.assessment_id || '')) || null
+      const pCode = p.prediction_code || p.predictionCode || null
+      if (pid) predMetaById.set(pid, { patientRef: ref, predictionCode: pCode })
+    })
+
+    return { refByAsmId, codeByAsmId, predMetaById }
+  }, [allAssessments, allPredictions])
+
+  const maxSeriesBarVal = useMemo(() => {
+    const vals = analytics.timeline.flatMap((t) => [t.assessments, t.predictions])
+    return Math.max(1, ...vals)
+  }, [analytics.timeline])
+
+  const selectedDayRecord = useMemo(() => {
+    if (analytics.timeline.length === 0) return null
+    if (activeDay) {
+      const found = analytics.timeline.find((t) => t.date === activeDay)
+      if (found) return found
+    }
+    return analytics.timeline[analytics.timeline.length - 1]
+  }, [analytics.timeline, activeDay])
 
   return (
-    <div className="dash-home-container" style={{ maxWidth: '1280px', margin: '0 auto', paddingBottom: '3rem' }}>
-      {/* 1. Doctor Welcome Hero Card */}
-      <section className="dash-home-welcome-card" aria-label="Welcome Overview" style={{
-        background: 'linear-gradient(135deg, #0B1F3A 0%, #102F56 60%, #1565D8 100%)',
-        borderRadius: '16px',
-        padding: '2rem 2.25rem',
-        color: '#FFFFFF',
-        marginBottom: '2rem',
-        boxShadow: '0 8px 24px rgba(11, 31, 58, 0.12)',
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: '1.5rem',
-      }}>
-        <div style={{ maxWidth: '680px' }}>
-          <div style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: '8px',
-            background: 'rgba(255,255,255,0.12)',
-            padding: '5px 12px',
-            borderRadius: '20px',
-            fontSize: '0.78rem',
-            fontWeight: 600,
-            marginBottom: '10px',
-            backdropFilter: 'blur(8px)',
-          }}>
-            <span style={{ width: '8px', height: '8px', borderRadius: '50%', background: '#38BDF8', boxShadow: '0 0 8px #38BDF8' }} />
-            <span>Cardiology Service &bull; Shift Active &bull; {todayFormatted}</span>
+    <div className="np-page-shell">
+      {/* 1. Neural Pulse Obsidian Hero Panel */}
+      <section className="np-hero-card" aria-label="Doctor Workspace Overview">
+        <div className="np-hero-ecg-bg" aria-hidden="true">
+          <svg className="np-hero-ecg-svg" viewBox="0 0 600 120" fill="none">
+            <path
+              d="M0 64 L90 64 Q105 56 120 64 L148 64 L160 78 L173 16 L186 102 L198 54 L212 64 Q232 42 254 64 L350 64 Q365 56 380 64 L408 64 L420 78 L433 16 L446 102 L458 54 L472 64 Q492 42 514 64 L600 64"
+              stroke="var(--accent-cyan)"
+              strokeOpacity="0.45"
+              strokeWidth="1.8"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M0 64 L90 64 Q105 56 120 64 L148 64 L160 78 L173 16 L186 102 L198 54 L212 64 Q232 42 254 64 L350 64 Q365 56 380 64 L408 64 L420 78 L433 16 L446 102 L458 54 L472 64 Q492 42 514 64 L600 64"
+              stroke="var(--accent-cyan)"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="np-hero-ecg-sweep"
+            />
+          </svg>
+        </div>
+
+        <div className="np-hero-content">
+          <div className="np-hero-meta-row">
+            <StatusBadge tone="cyan" dot size="sm">
+              {cleanRole} &bull; {todayFormatted}
+            </StatusBadge>
+            {cleanSpecialty && (
+              <span className="np-hero-meta-pill">
+                <Stethoscope size={13} aria-hidden="true" />
+                <span>{cleanSpecialty}</span>
+              </span>
+            )}
+            {cleanLicense && (
+              <span className="np-hero-meta-pill np-tabular">
+                Reg #{cleanLicense}
+              </span>
+            )}
+            <StatusBadge tone={dataSourceMode === 'local-fallback' ? 'moderate' : 'neutral'} size="sm">
+              {dataSourceMode === 'local-fallback' ? 'Local Storage Fallback' : 'Session Telemetry'}
+            </StatusBadge>
           </div>
-          <h2 style={{ margin: '0 0 6px', fontSize: '1.85rem', fontWeight: 800, color: '#FFFFFF', letterSpacing: '-0.02em' }}>
-            Your Clinical Workspace
-          </h2>
-          <p style={{ margin: '0 0 8px', fontSize: '1rem', fontWeight: 600, color: '#93C5FD' }}>
-            Welcome back, {cleanDoctorName}
+
+          <h2 className="np-hero-welcome">Your Clinical Workspace</h2>
+          <p className="np-hero-doctor-line">
+            {greeting}, {cleanDoctorName}
           </p>
-          <p style={{ margin: 0, fontSize: '0.93rem', color: '#DBEAFE', lineHeight: '1.6', opacity: 0.95 }}>
-            Manage patient assessments, review model-generated risk estimates, compare ANN and Logistic Regression outputs, and explore patient education resources from one place.
+          <p className="np-hero-desc">
+            Record baseline biomarkers, run Logistic Regression mortality risk assessments, inspect patient-specific factor contributions, and share preventive cardiology education from one workspace.
+          </p>
+          <p className="np-hero-disclaimer">
+            <ShieldCheck size={14} aria-hidden="true" />
+            <span>Educational decision-support prototype only; model estimates do not replace clinical diagnosis.</span>
           </p>
         </div>
 
-        <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap' }}>
-          <button
-            type="button"
+        <div className="np-hero-actions">
+          <PrimaryButton
+            size="lg"
             onClick={() => onNavigate('prediction')}
-            style={{
-              background: '#38BDF8',
-              color: '#0B1F3A',
-              border: 'none',
-              padding: '12px 22px',
-              borderRadius: '10px',
-              fontWeight: 700,
-              fontSize: '0.9rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              boxShadow: '0 4px 14px rgba(56, 189, 248, 0.3)',
-            }}
+            onMouseEnter={() => prefetchRoute('prediction')}
+            onFocus={() => prefetchRoute('prediction')}
           >
-            <span>⚡</span>
+            <Activity size={17} strokeWidth={2.2} aria-hidden="true" />
             <span>Make Prediction</span>
-          </button>
-          <button
-            type="button"
+          </PrimaryButton>
+          <SecondaryButton
+            size="lg"
             onClick={() => onNavigate('assessments')}
-            style={{
-              background: 'rgba(255,255,255,0.15)',
-              color: '#FFFFFF',
-              border: '1px solid rgba(255,255,255,0.3)',
-              padding: '12px 20px',
-              borderRadius: '10px',
-              fontWeight: 600,
-              fontSize: '0.9rem',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-            }}
+            onMouseEnter={() => prefetchRoute('assessments')}
+            onFocus={() => prefetchRoute('assessments')}
           >
-            <span>📋</span>
+            <ClipboardList size={17} strokeWidth={2} aria-hidden="true" />
             <span>Patient Assessments</span>
-          </button>
+          </SecondaryButton>
+          <SecondaryButton
+            size="lg"
+            onClick={() => onNavigate('history')}
+            onMouseEnter={() => prefetchRoute('history')}
+            onFocus={() => prefetchRoute('history')}
+          >
+            <Clock size={17} strokeWidth={2} aria-hidden="true" />
+            <span>History</span>
+          </SecondaryButton>
         </div>
       </section>
 
-      {/* 2. Platform Clinical Workflow Guidance */}
-      <section aria-label="Using This Platform Guide" style={{ marginBottom: '2rem' }}>
-        <div style={{
-          background: 'var(--surface-card, #FFFFFF)',
-          border: '1px solid var(--surface-border, #E2E8F0)',
-          borderRadius: '16px',
-          padding: '1.75rem 2rem',
-          boxShadow: '0 4px 16px rgba(11, 31, 58, 0.04)',
-        }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', marginBottom: '0.5rem' }}>
-            <div style={{
-              width: '36px',
-              height: '36px',
-              borderRadius: '10px',
-              background: 'rgba(21, 101, 216, 0.1)',
-              color: '#1565D8',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              fontSize: '1.1rem',
-              fontWeight: 800,
-            }}>
-              🧭
-            </div>
+      {syncError && (
+        <ErrorState
+          title="Telemetry Sync Notice"
+          message={syncError}
+          onRetry={() => void loadDashboard({ manualRefresh: true })}
+          retryDisabled={refreshing}
+        />
+      )}
+
+      {/* 2. Real Clinical Activity Overview */}
+      <section aria-label="Clinical Activity Statistics">
+        <SectionHeader
+          kicker="Session Telemetry"
+          title="Clinical Activity Overview"
+          subtitle="Computed strictly from your recorded patient assessments and Logistic Regression evaluations."
+          actions={
+            <>
+              <StatusBadge tone="neutral" size="sm">
+                <ShieldCheck size={13} aria-hidden="true" />
+                <span>Model: Logistic Regression (t = 0.50)</span>
+              </StatusBadge>
+              <SecondaryButton
+                size="sm"
+                loading={refreshing}
+                onClick={() => void loadDashboard({ manualRefresh: true })}
+                aria-label="Refresh dashboard statistics"
+              >
+                <RefreshCw size={14} aria-hidden="true" />
+                <span>Refresh</span>
+              </SecondaryButton>
+            </>
+          }
+        />
+
+        <div className="np-metrics-grid">
+          <MetricCard
+            index={0}
+            label="Total Assessments"
+            value={loading ? '—' : analytics.totalAssessments}
+            subtext={
+              analytics.distinctPatientsCount > 0
+                ? `${analytics.distinctPatientsCount} unique patient reference IDs`
+                : 'Patient biomarker profiles stored'
+            }
+            periodLabel={
+              analytics.pendingAssessments > 0
+                ? `${analytics.pendingAssessments} pending run`
+                : 'All time'
+            }
+            icon={ClipboardList}
+            accent="cyan"
+            loading={loading}
+          />
+          <MetricCard
+            index={1}
+            label="Risk Evaluations"
+            value={loading ? '—' : analytics.totalPredictions}
+            subtext="Logistic Regression evaluations logged"
+            periodLabel={analytics.periodLabel}
+            icon={Activity}
+            accent="blue"
+            loading={loading}
+          />
+          <MetricCard
+            index={2}
+            label="Average Predicted Risk"
+            value={analytics.avgRiskPct !== null ? `${analytics.avgRiskPct.toFixed(1)}%` : '—'}
+            subtext={
+              analytics.avgSampleCount > 0
+                ? `Mean estimate across ${analytics.avgSampleCount} runs`
+                : 'No model runs recorded yet'
+            }
+            periodLabel={analytics.avgSampleCount > 0 ? `N = ${analytics.avgSampleCount}` : 'Pending'}
+            icon={Gauge}
+            accent="violet"
+            loading={loading}
+          />
+          <MetricCard
+            index={3}
+            label="Elevated Estimates"
+            value={loading ? '—' : analytics.elevatedCount}
+            subtext="Outputs >= 0.50 threshold (not diagnosis)"
+            periodLabel={
+              analytics.totalPredictions > 0
+                ? `${Math.round((analytics.elevatedCount / analytics.totalPredictions) * 100)}% of runs`
+                : 'Class 1'
+            }
+            icon={SlidersHorizontal}
+            accent={analytics.elevatedCount > 0 ? 'moderate' : 'low'}
+            loading={loading}
+          />
+        </div>
+      </section>
+
+      {/* 3. Analytics Visualizations (Strictly Database-Driven) */}
+      <section className="np-analytics-split" aria-label="Assessment Activity and Risk Distribution">
+        {/* Activity Over Time */}
+        <GlassCard className="np-analytics-card">
+          <div className="np-panel-header">
             <div>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: 'var(--text-primary, #0B1F3A)' }}>
-                Using This Platform
-              </h3>
-              <p style={{ margin: 0, fontSize: '0.85rem', color: 'var(--text-muted, #64748B)' }}>
-                Step-by-step clinical workflow for patient mortality risk evaluation and guidance
+              <h3 className="np-panel-title">Assessment Activity Over Time</h3>
+              <p className="np-panel-subtitle">
+                Recorded assessments and evaluations grouped by session date ({analytics.periodLabel})
               </p>
+            </div>
+            <div className="np-act-header-actions">
+              {analytics.totalActiveDays > 7 && (
+                <SegmentedTabs
+                  ariaLabel="Activity chart date window"
+                  items={ACTIVITY_RANGE_OPTIONS}
+                  value={timelineRange}
+                  onChange={setTimelineRange}
+                />
+              )}
+              <StatusBadge tone="neutral" size="sm">
+                {analytics.timeline.length > 0 ? `${analytics.timeline.length} active day(s)` : 'No dates'}
+              </StatusBadge>
             </div>
           </div>
 
-          <div style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-            gap: '0.85rem',
-            marginTop: '1.25rem',
-          }}>
-            {[
-              { step: '1', title: 'Enter Clinical Biomarkers', desc: 'Enter clinical values in the Clinical Parameters input form' },
-              { step: '2', title: 'Execute Risk Models', desc: 'Click Run Mortality Risk Evaluation to execute the prediction models' },
-              { step: '3', title: 'Evaluate Risk Estimates', desc: 'Review the predicted mortality risk percentage, risk category, and contributing risk factors' },
-              { step: '4', title: 'Compare Dual Models', desc: 'Use the model comparison to review outputs from both Logistic Regression and Artificial Neural Network models' },
-              { step: '5', title: 'Patient Support & Guidance', desc: 'Check the Patient Support & Guidance section for tailored, non-fatalistic communication points' },
-              { step: '6', title: 'Clinical Reference Library', desc: 'Access the Clinical Parameters Guide or Heart Health Counselling resources for reference' },
-              { step: '7', title: 'Session History Audit', desc: 'All assessments are recorded in your clinical session history for reference' },
-            ].map((item) => (
-              <div
-                key={item.step}
-                style={{
-                  display: 'flex',
-                  alignItems: 'flex-start',
-                  gap: '12px',
-                  padding: '0.85rem 1rem',
-                  borderRadius: '10px',
-                  background: 'var(--surface-card-subtle, rgba(241, 245, 249, 0.6))',
-                  border: '1px solid var(--surface-border-subtle, rgba(226, 232, 240, 0.8))',
-                }}
-              >
-                <div style={{
-                  flexShrink: 0,
-                  width: '26px',
-                  height: '26px',
-                  borderRadius: '50%',
-                  background: 'linear-gradient(135deg, #1565D8 0%, #0284C7 100%)',
-                  color: '#FFFFFF',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '0.8rem',
-                  fontWeight: 800,
-                  boxShadow: '0 2px 6px rgba(21, 101, 216, 0.3)',
-                }}>
-                  {item.step}
+          {loading ? (
+            <SkeletonBlock height="180px" />
+          ) : analytics.timeline.length === 0 ? (
+            <EmptyState
+              icon={BarChart3}
+              title="No Timeline Activity Yet"
+              description="Activity charts populate automatically from real timestamps once you record assessments or run predictions."
+            />
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
+              <div className="np-act-legend" aria-label="Activity series legend">
+                <span className="np-act-legend-item">
+                  <span className="np-act-legend-swatch np-act-swatch-asm" aria-hidden="true" />
+                  <span>Assessments Logged</span>
+                </span>
+                <span className="np-act-legend-item">
+                  <span className="np-act-legend-swatch np-act-swatch-pred" aria-hidden="true" />
+                  <span>Risk Evaluations</span>
+                </span>
+              </div>
+
+              <div className="np-act-chart-shell">
+                <div className="np-act-yaxis np-tabular" aria-hidden="true">
+                  <span>{maxSeriesBarVal}</span>
+                  <span>{Math.ceil(maxSeriesBarVal / 2)}</span>
+                  <span>0</span>
                 </div>
-                <div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 700, color: 'var(--text-primary, #0F172A)', marginBottom: '2px' }}>
-                    {item.title}
+
+                <div className="np-act-plot">
+                  <div className="np-act-gridlines" aria-hidden="true">
+                    <span className="np-act-gridline" />
+                    <span className="np-act-gridline" />
+                    <span className="np-act-gridline" />
+                    <span className="np-act-gridline" />
                   </div>
-                  <div style={{ fontSize: '0.8rem', color: 'var(--text-secondary, #475569)', lineHeight: 1.45 }}>
-                    {item.desc}
+
+                  <div
+                    className="np-act-bars-row"
+                    style={{ gridTemplateColumns: `repeat(${analytics.timeline.length}, minmax(0, 1fr))` }}
+                    role="img"
+                    aria-label="Grouped column chart showing assessments logged and risk evaluations per active date"
+                  >
+                    {analytics.timeline.map((bucket, bIdx) => {
+                      const asmPct = bucket.assessments > 0 ? Math.max(4, Math.round((bucket.assessments / maxSeriesBarVal) * 100)) : 0
+                      const predPct = bucket.predictions > 0 ? Math.max(4, Math.round((bucket.predictions / maxSeriesBarVal) * 100)) : 0
+                      const total = bucket.assessments + bucket.predictions
+                      const isSelected = selectedDayRecord?.date === bucket.date
+                      const isHovered = activeDay === bucket.date
+                      const edgeClass =
+                        bIdx === 0
+                          ? 'is-edge-start'
+                          : bIdx === analytics.timeline.length - 1
+                            ? 'is-edge-end'
+                            : ''
+
+                      return (
+                        <button
+                          key={bucket.date}
+                          type="button"
+                          className={`np-act-bar-col ${isSelected ? 'is-selected' : ''}`}
+                          onMouseEnter={() => setActiveDay(bucket.date)}
+                          onMouseLeave={() => setActiveDay(null)}
+                          onFocus={() => setActiveDay(bucket.date)}
+                          onClick={() => setActiveDay(bucket.date)}
+                          aria-label={`${formatShortDay(bucket.date)}: ${bucket.assessments} assessments, ${bucket.predictions} evaluations`}
+                          aria-pressed={isSelected}
+                        >
+                          {isHovered && (
+                            <div className={`np-act-tooltip np-tabular ${edgeClass}`} role="tooltip">
+                              <div style={{ fontWeight: 700, color: 'var(--accent-cyan)', marginBottom: '2px' }}>
+                                {formatShortDay(bucket.date)} ({bucket.date})
+                              </div>
+                              <div>Assessments: <strong>{bucket.assessments}</strong></div>
+                              <div>Evaluations: <strong>{bucket.predictions}</strong></div>
+                              <div style={{ marginTop: '2px', borderTop: '1px solid var(--border-subtle)', paddingTop: '2px' }}>
+                                Total Events: <strong>{total}</strong>
+                              </div>
+                            </div>
+                          )}
+
+                          <div className="np-act-bar-pair">
+                            <motion.span
+                              className="np-act-bar-asm"
+                              initial={{ scaleY: 0 }}
+                              animate={{ scaleY: 1 }}
+                              transition={{
+                                duration: 0.32,
+                                delay: Math.min(bIdx * 0.035, 0.22),
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                              style={{
+                                height: `${asmPct}%`,
+                                minHeight: bucket.assessments > 0 ? '4px' : '0px',
+                                transformOrigin: 'bottom',
+                              }}
+                            />
+                            <motion.span
+                              className="np-act-bar-pred"
+                              initial={{ scaleY: 0 }}
+                              animate={{ scaleY: 1 }}
+                              transition={{
+                                duration: 0.34,
+                                delay: Math.min(bIdx * 0.035 + 0.03, 0.24),
+                                ease: [0.22, 1, 0.36, 1],
+                              }}
+                              style={{
+                                height: `${predPct}%`,
+                                minHeight: bucket.predictions > 0 ? '4px' : '0px',
+                                transformOrigin: 'bottom',
+                              }}
+                            />
+                          </div>
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div
+                    className="np-act-xrow"
+                    style={{ gridTemplateColumns: `repeat(${analytics.timeline.length}, minmax(0, 1fr))` }}
+                  >
+                    {analytics.timeline.map((bucket) => (
+                      <span key={bucket.date} className="np-act-xlabel np-tabular">
+                        {formatShortDay(bucket.date)}
+                      </span>
+                    ))}
                   </div>
                 </div>
               </div>
-            ))}
-          </div>
-        </div>
-      </section>
 
-      {/* 3. Doctor Dashboard Statistics (Actual Records Belonging Strictly to Logged-in Doctor) */}
-      <section aria-label="Clinical Metrics Overview" style={{ marginBottom: '2rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '1rem' }}>
-          <h3 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 800, color: '#0B1F3A' }}>
-            Clinical Activity Statistics
-          </h3>
-        </div>
+              {selectedDayRecord && (
+                <div className="np-act-readout np-tabular" aria-live="polite">
+                  <span className="np-act-readout-item">
+                    <strong>{formatShortDay(selectedDayRecord.date)}</strong>
+                    <span>({selectedDayRecord.date})</span>
+                  </span>
+                  <span className="np-act-readout-item">
+                    <span className="np-act-legend-swatch np-act-swatch-asm" aria-hidden="true" />
+                    <span>Assessments: <strong>{selectedDayRecord.assessments}</strong></span>
+                  </span>
+                  <span className="np-act-readout-item">
+                    <span className="np-act-legend-swatch np-act-swatch-pred" aria-hidden="true" />
+                    <span>Evaluations: <strong>{selectedDayRecord.predictions}</strong></span>
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </GlassCard>
 
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-          gap: '1.25rem',
-        }}>
-          {/* Stat 1: Total Assessments */}
-          <div className="stat-card" style={{
-            background: '#FFFFFF',
-            borderRadius: '14px',
-            border: '1px solid #DBEAFE',
-            padding: '1.5rem',
-            boxShadow: '0 2px 8px rgba(11, 31, 58, 0.04)',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#1565D8', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Total Assessments
-              </span>
-              <span style={{ background: '#EFF6FF', color: '#1565D8', padding: '6px 10px', borderRadius: '8px', fontSize: '1rem' }}>📋</span>
-            </div>
-            <div style={{ fontSize: '2.2rem', fontWeight: 800, color: '#0B1F3A', marginTop: '10px' }}>
-              {loading ? '…' : totalAssessments}
-            </div>
-            <div style={{ fontSize: '0.78rem', color: '#64748B', marginTop: '4px' }}>
-              Patient profiles recorded by you
-            </div>
-          </div>
-
-          {/* Stat 2: Total Predictions */}
-          <div className="stat-card" style={{
-            background: '#FFFFFF',
-            borderRadius: '14px',
-            border: '1px solid #DBEAFE',
-            padding: '1.5rem',
-            boxShadow: '0 2px 8px rgba(11, 31, 58, 0.04)',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#0D9488', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Total Predictions
-              </span>
-              <span style={{ background: '#F0FDFA', color: '#0D9488', padding: '6px 10px', borderRadius: '8px', fontSize: '1rem' }}>⚡</span>
-            </div>
-            <div style={{ fontSize: '2.2rem', fontWeight: 800, color: '#0D9488', marginTop: '10px' }}>
-              {loading ? '…' : totalPredictions}
-            </div>
-            <div style={{ fontSize: '0.78rem', color: '#64748B', marginTop: '4px' }}>
-              Dual-model risk evaluations run
-            </div>
-          </div>
-
-          {/* Stat 3: Logistic Regression Predictions */}
-          <div className="stat-card" style={{
-            background: '#FFFFFF',
-            borderRadius: '14px',
-            border: '1px solid #DBEAFE',
-            padding: '1.5rem',
-            boxShadow: '0 2px 8px rgba(11, 31, 58, 0.04)',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#2563EB', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                Logistic Regression
-              </span>
-              <span style={{ background: '#EFF6FF', color: '#2563EB', padding: '6px 10px', borderRadius: '8px', fontSize: '1rem' }}>📊</span>
-            </div>
-            <div style={{ fontSize: '2.2rem', fontWeight: 800, color: '#1565D8', marginTop: '10px' }}>
-              {loading ? '…' : lrPredictions}
-            </div>
-            <div style={{ fontSize: '0.78rem', color: '#64748B', marginTop: '4px' }}>
-              Linear log-odds baseline inferences
-            </div>
-          </div>
-
-          {/* Stat 4: ANN Predictions */}
-          <div className="stat-card" style={{
-            background: '#FFFFFF',
-            borderRadius: '14px',
-            border: '1px solid #DDD6FE',
-            padding: '1.5rem',
-            boxShadow: '0 2px 8px rgba(124, 58, 237, 0.04)',
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#7C3AED', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                ANN Predictions
-              </span>
-              <span style={{ background: '#F5F3FF', color: '#7C3AED', padding: '6px 10px', borderRadius: '8px', fontSize: '1rem' }}>🧠</span>
-            </div>
-            <div style={{ fontSize: '2.2rem', fontWeight: 800, color: '#7C3AED', marginTop: '10px' }}>
-              {loading ? '…' : annPredictions}
-            </div>
-            <div style={{ fontSize: '0.78rem', color: '#64748B', marginTop: '4px' }}>
-              Deep Neural Network (32-16) runs
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* 3. Quick Actions Shortcuts */}
-      <section aria-label="Quick Actions" style={{ marginBottom: '2.25rem' }}>
-        <h3 style={{ margin: '0 0 1rem', fontSize: '1.15rem', fontWeight: 800, color: '#0B1F3A' }}>
-          Quick Actions
-        </h3>
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: '1rem',
-        }}>
-          {/* Action 1: Create New Assessment */}
-          <button
-            type="button"
-            className="quick-action-card"
-            onClick={() => onNavigate('assessments')}
-            style={{
-              background: '#FFFFFF',
-              border: '1px solid #BFDBFE',
-              borderRadius: '12px',
-              padding: '1.25rem 1rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(11, 31, 58, 0.03)',
-              transition: 'transform 0.15s ease, box-shadow 0.15s ease',
-            }}
-          >
-            <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#EFF6FF', color: '#1565D8', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem' }}>
-              ➕
-            </div>
-            <span style={{ fontWeight: 700, color: '#0B1F3A', fontSize: '0.9rem' }}>Create New Assessment</span>
-            <span style={{ fontSize: '0.74rem', color: '#64748B', textAlign: 'center' }}>Record 11 patient biomarkers</span>
-          </button>
-
-          {/* Action 2: Make Prediction */}
-          <button
-            type="button"
-            className="quick-action-card"
-            onClick={() => onNavigate('prediction')}
-            style={{
-              background: '#FFFFFF',
-              border: '1px solid #99F6E4',
-              borderRadius: '12px',
-              padding: '1.25rem 1rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(11, 31, 58, 0.03)',
-            }}
-          >
-            <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#F0FDFA', color: '#0D9488', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem' }}>
-              ⚡
-            </div>
-            <span style={{ fontWeight: 700, color: '#0B1F3A', fontSize: '0.9rem' }}>Make Prediction</span>
-            <span style={{ fontSize: '0.74rem', color: '#64748B', textAlign: 'center' }}>Execute LR or Deep ANN</span>
-          </button>
-
-          {/* Action 3: View Assessment History */}
-          <button
-            type="button"
-            className="quick-action-card"
-            onClick={() => onNavigate('assessments')}
-            style={{
-              background: '#FFFFFF',
-              border: '1px solid #E2E8F0',
-              borderRadius: '12px',
-              padding: '1.25rem 1rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(11, 31, 58, 0.03)',
-            }}
-          >
-            <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#F8FAFC', color: '#475569', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem' }}>
-              📁
-            </div>
-            <span style={{ fontWeight: 700, color: '#0B1F3A', fontSize: '0.9rem' }}>View Assessment History</span>
-            <span style={{ fontSize: '0.74rem', color: '#64748B', textAlign: 'center' }}>Manage clinical profiles</span>
-          </button>
-
-          {/* Action 4: View Prediction History */}
-          <button
-            type="button"
-            className="quick-action-card"
-            onClick={() => onNavigate('history')}
-            style={{
-              background: '#FFFFFF',
-              border: '1px solid #DDD6FE',
-              borderRadius: '12px',
-              padding: '1.25rem 1rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(11, 31, 58, 0.03)',
-            }}
-          >
-            <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#F5F3FF', color: '#7C3AED', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem' }}>
-              📜
-            </div>
-            <span style={{ fontWeight: 700, color: '#0B1F3A', fontSize: '0.9rem' }}>View Prediction History</span>
-            <span style={{ fontSize: '0.74rem', color: '#64748B', textAlign: 'center' }}>Audit historical inference runs</span>
-          </button>
-
-          {/* Action 5: Open Heart Health Counselling */}
-          <button
-            type="button"
-            className="quick-action-card"
-            onClick={() => onNavigate('counselling')}
-            style={{
-              background: '#FFFFFF',
-              border: '1px solid #FED7AA',
-              borderRadius: '12px',
-              padding: '1.25rem 1rem',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: '8px',
-              cursor: 'pointer',
-              boxShadow: '0 2px 6px rgba(11, 31, 58, 0.03)',
-            }}
-          >
-            <div style={{ width: '42px', height: '42px', borderRadius: '10px', background: '#FFF7ED', color: '#EA580C', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: '1.25rem' }}>
-              ❤️
-            </div>
-            <span style={{ fontWeight: 700, color: '#0B1F3A', fontSize: '0.9rem' }}>Heart Health Counselling</span>
-            <span style={{ fontSize: '0.74rem', color: '#64748B', textAlign: 'center' }}>6-part patient care guides</span>
-          </button>
-        </div>
-      </section>
-
-      {/* 4. Two-Column Live Records Grid: Recent Assessments & Recent Predictions */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(480px, 1fr))',
-        gap: '1.75rem',
-      }}>
-        {/* Panel A: Recent Assessments (Latest 5) */}
-        <section className="dashboard-panel-card" style={{
-          background: '#FFFFFF',
-          borderRadius: '16px',
-          border: '1px solid #DBEAFE',
-          padding: '1.75rem',
-          boxShadow: '0 2px 10px rgba(11, 31, 58, 0.04)',
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
+        {/* Predicted Risk Distribution */}
+        <GlassCard className="np-analytics-card">
+          <div className="np-panel-header">
             <div>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#0B1F3A', fontWeight: 800 }}>
-                Recent Assessments
-              </h3>
-              <span style={{ fontSize: '0.78rem', color: '#64748B' }}>Latest 5 patient evaluations logged by you</span>
+              <h3 className="np-panel-title">Model Estimate Distribution</h3>
+              <p className="np-panel-subtitle">
+                Stratified risk bands across your recorded Logistic Regression predictions
+              </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('assessments')}
-              style={{
-                background: '#EFF6FF',
-                color: '#1565D8',
-                border: '1px solid #BFDBFE',
-                padding: '6px 12px',
-                borderRadius: '8px',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              View All &rarr;
-            </button>
+            <StatusBadge tone="neutral" size="sm">
+              N = {analytics.totalProbs}
+            </StatusBadge>
           </div>
 
           {loading ? (
-            <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>Loading assessments…</div>
-          ) : recentAssessments.length === 0 ? (
-            <div className="dash-empty-box" style={{ textAlign: 'center', padding: '3rem 1.5rem', background: '#F8FAFC', borderRadius: '12px', border: '1px dashed #CBD5E1' }}>
-              <div style={{ fontSize: '1.75rem', marginBottom: '8px' }}>📋</div>
-              <h4 style={{ margin: '0 0 6px', color: '#0B1F3A', fontSize: '0.95rem' }}>No Assessments Recorded Yet</h4>
-              <p style={{ margin: '0 0 14px', color: '#64748B', fontSize: '0.82rem', lineHeight: '1.5' }}>
-                You have not logged any patient profiles. Create your first assessment to record clinical parameters.
-              </p>
-              <button
-                type="button"
-                onClick={() => onNavigate('assessments')}
-                style={{
-                  background: '#1565D8',
-                  color: '#FFFFFF',
-                  border: 'none',
-                  padding: '8px 16px',
-                  borderRadius: '8px',
-                  fontSize: '0.82rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                + Create First Assessment
-              </button>
-            </div>
+            <SkeletonBlock height="180px" />
+          ) : analytics.totalProbs === 0 ? (
+            <EmptyState
+              icon={Gauge}
+              title="No Model Estimates Recorded"
+              description="Run an assessment to visualize how model probability estimates stratify across risk bands."
+            />
           ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table className="recent-table" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.84rem' }}>
-                <thead>
-                  <tr style={{ background: '#F8FAFC', borderBottom: '2px solid #E2E8F0', color: '#64748B' }}>
-                    <th style={{ padding: '10px 12px' }}>Assessment ID</th>
-                    <th style={{ padding: '10px 12px' }}>Patient Ref</th>
-                    <th style={{ padding: '10px 12px' }}>Date</th>
-                    <th style={{ padding: '10px 12px', textAlign: 'center' }}>Predictions</th>
-                    <th style={{ padding: '10px 12px', textAlign: 'right' }}>Action</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentAssessments.map((asm) => (
-                    <tr key={asm.assessment_id} style={{ borderBottom: '1px solid #F1F5F9' }}>
-                      <td style={{ padding: '10px 12px', fontFamily: 'monospace', fontWeight: 700, color: '#0B1F3A' }}>
-                        {asm.assessment_id.substring(0, 8).toUpperCase()}…
-                      </td>
-                      <td style={{ padding: '10px 12px', color: '#475569' }}>
-                        {asm.patient_reference ? (
-                          <span style={{ fontWeight: 600, color: '#1565D8' }}>{asm.patient_reference}</span>
-                        ) : (
-                          <span style={{ color: '#94A3B8', fontStyle: 'italic' }}>Anonymous</span>
-                        )}
-                      </td>
-                      <td style={{ padding: '10px 12px', color: '#64748B', fontSize: '0.78rem' }}>
-                        {formatDate(asm.created_at).split(',')[0]}
-                      </td>
-                      <td style={{ padding: '10px 12px', textAlign: 'center' }}>
-                        <span style={{
-                          background: asm.prediction_count > 0 ? '#EFF6FF' : '#F1F5F9',
-                          color: asm.prediction_count > 0 ? '#1565D8' : '#64748B',
-                          padding: '2px 8px',
-                          borderRadius: '10px',
-                          fontSize: '0.75rem',
-                          fontWeight: 700,
-                        }}>
-                          {asm.prediction_count}
-                        </span>
-                      </td>
-                      <td style={{ padding: '10px 12px', textAlign: 'right' }}>
-                        <button
-                          type="button"
-                          onClick={() => onNavigate('assessments')}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+              <div
+                className="np-dist-bar"
+                role="img"
+                aria-label={`Model risk distribution across ${analytics.totalProbs} evaluations: ${analytics.lowBand} lower (<35%), ${analytics.modBand} moderate (35–49.9%), ${analytics.highBand} elevated (>=50%)`}
+              >
+                {analytics.lowBand > 0 && (
+                  <div
+                    style={{
+                      width: `${(analytics.lowBand / analytics.totalProbs) * 100}%`,
+                      background: 'var(--risk-low)',
+                    }}
+                    title={`Lower (<35%): ${analytics.lowBand}`}
+                  />
+                )}
+                {analytics.modBand > 0 && (
+                  <div
+                    style={{
+                      width: `${(analytics.modBand / analytics.totalProbs) * 100}%`,
+                      background: 'var(--risk-moderate)',
+                    }}
+                    title={`Moderate (35–49.9%): ${analytics.modBand}`}
+                  />
+                )}
+                {analytics.highBand > 0 && (
+                  <div
+                    style={{
+                      width: `${(analytics.highBand / analytics.totalProbs) * 100}%`,
+                      background: 'var(--risk-high)',
+                    }}
+                    title={`Elevated (>=50%): ${analytics.highBand}`}
+                  />
+                )}
+              </div>
+
+              <div className="np-dist-legend">
+                <div className="np-dist-cell">
+                  <div className="np-dist-cell-top">
+                    <span className="np-status-dot" style={{ background: 'var(--risk-low)' }} />
+                    <span>Lower (&lt; 35%)</span>
+                  </div>
+                  <div className="np-dist-cell-val np-tabular">{analytics.lowBand}</div>
+                  <div className="np-dist-share np-tabular">
+                    {Math.round((analytics.lowBand / analytics.totalProbs) * 100)}% of runs
+                  </div>
+                </div>
+                <div className="np-dist-cell">
+                  <div className="np-dist-cell-top">
+                    <span className="np-status-dot" style={{ background: 'var(--risk-moderate)' }} />
+                    <span>Moderate (35–49%)</span>
+                  </div>
+                  <div className="np-dist-cell-val np-tabular">{analytics.modBand}</div>
+                  <div className="np-dist-share np-tabular">
+                    {Math.round((analytics.modBand / analytics.totalProbs) * 100)}% of runs
+                  </div>
+                </div>
+                <div className="np-dist-cell">
+                  <div className="np-dist-cell-top">
+                    <span className="np-status-dot" style={{ background: 'var(--risk-high)' }} />
+                    <span>Elevated (&ge; 50%)</span>
+                  </div>
+                  <div className="np-dist-cell-val np-tabular">{analytics.highBand}</div>
+                  <div className="np-dist-share np-tabular">
+                    {Math.round((analytics.highBand / analytics.totalProbs) * 100)}% of runs
+                  </div>
+                </div>
+              </div>
+
+              <p className="np-dist-disclaimer">
+                Reflects model probability stratification at t = 0.50 only — does not represent confirmed clinical outcomes.
+              </p>
+            </div>
+          )}
+        </GlassCard>
+      </section>
+
+      {/* 4. Six Structured Workflow Cards (Subgrid Aligned + Semantic Buttons) */}
+      <section aria-label="Clinical Workflow Guide">
+        <SectionHeader
+          kicker="Standardized Protocol"
+          title="Clinical Decision-Support Workflow"
+          subtitle="Follow each stage from biomarker entry to patient-specific factor inspection and guidance."
+        />
+
+        <div className="np-workflow-grid">
+          {WORKFLOW_STEPS.map((wf, idx) => (
+            <WorkflowCard
+              key={wf.step}
+              step={wf.step}
+              title={wf.title}
+              description={wf.description}
+              actionLabel={wf.actionLabel}
+              icon={wf.icon}
+              index={idx}
+              onClick={() => onNavigate(wf.target)}
+            />
+          ))}
+        </div>
+      </section>
+
+      {/* 5. Recent Records: Assessments & Predictions */}
+      <section className="np-recent-split" aria-label="Recent Clinical Records">
+        <GlassCard className="np-panel-card">
+          <div className="np-panel-header">
+            <div>
+              <h3 className="np-panel-title">Recent Assessments</h3>
+              <p className="np-panel-subtitle">Latest 5 patient profiles logged by your account</p>
+            </div>
+            <SecondaryButton size="sm" onClick={() => onNavigate('assessments')}>
+              <span>View All</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </SecondaryButton>
+          </div>
+
+          {loading ? (
+            <SkeletonBlock height="180px" />
+          ) : recentAssessments.length === 0 ? (
+            <EmptyState
+              icon={ClipboardCheck}
+              title="No Assessments Recorded Yet"
+              description="Logged patient profiles appear here with evaluation status and run counts."
+              actions={
+                <PrimaryButton size="sm" onClick={() => onNavigate('prediction')}>
+                  Create Assessment
+                </PrimaryButton>
+              }
+            />
+          ) : (
+            <>
+              <div className="np-desktop-table-wrap">
+                <DataTableShell caption="Latest 5 patient biomarker assessments logged in your session">
+                  <thead>
+                    <tr>
+                      <th>Assessment</th>
+                      <th>Patient Ref</th>
+                      <th>Date</th>
+                      <th>Status</th>
+                      <th style={{ textAlign: 'right' }}>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentAssessments.map((asm) => {
+                      const rawId = String(asm.assessment_id || '')
+                      const friendlyCode = lookupMaps.codeByAsmId.get(rawId) || rawId.slice(0, 12)
+                      const hasRuns = Number(asm.prediction_count || 0) > 0
+                      return (
+                        <tr key={rawId || friendlyCode}>
+                          <td>
+                            <span className="np-code-chip np-tabular">{friendlyCode}</span>
+                          </td>
+                          <td>
+                            {asm.patient_reference ? (
+                              <strong style={{ color: 'var(--text-primary)' }}>{asm.patient_reference}</strong>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>Unassigned</span>
+                            )}
+                          </td>
+                          <td className="np-tabular" style={{ color: 'var(--text-secondary)' }}>
+                            {formatTableDate(asm.created_at)}
+                          </td>
+                          <td>
+                            <StatusBadge tone={hasRuns ? 'cyan' : 'neutral'} size="sm">
+                              <span className="np-tabular">
+                                {hasRuns ? `${asm.prediction_count} run` : 'Profile only'}
+                              </span>
+                            </StatusBadge>
+                          </td>
+                          <td style={{ textAlign: 'right' }}>
+                            <SecondaryButton size="sm" onClick={() => onNavigate('assessments')}>
+                              Manage
+                            </SecondaryButton>
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </DataTableShell>
+              </div>
+
+              <div className="np-mobile-record-list" aria-label="Recent Assessments Mobile List">
+                {recentAssessments.map((asm) => {
+                  const rawId = String(asm.assessment_id || '')
+                  const friendlyCode = lookupMaps.codeByAsmId.get(rawId) || rawId.slice(0, 12)
+                  const hasRuns = Number(asm.prediction_count || 0) > 0
+                  return (
+                    <div key={`m-${rawId || friendlyCode}`} className="np-mobile-record-card">
+                      <div className="np-mobile-record-top">
+                        <span className="np-code-chip np-tabular">{friendlyCode}</span>
+                        <StatusBadge tone={hasRuns ? 'cyan' : 'neutral'} size="sm">
+                          <span className="np-tabular">
+                            {hasRuns ? `${asm.prediction_count} run` : 'Profile only'}
+                          </span>
+                        </StatusBadge>
+                      </div>
+                      <div className="np-mobile-record-meta">
+                        <strong style={{ color: 'var(--text-primary)' }}>
+                          {asm.patient_reference || 'Unassigned Patient Ref'}
+                        </strong>
+                        <span className="np-tabular">{formatTableDate(asm.created_at)}</span>
+                      </div>
+                      <div className="np-mobile-record-actions">
+                        <SecondaryButton size="sm" onClick={() => onNavigate('assessments')}>
+                          Manage Assessments
+                        </SecondaryButton>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </GlassCard>
+
+        <GlassCard className="np-panel-card">
+          <div className="np-panel-header">
+            <div>
+              <h3 className="np-panel-title">Recent Predictions</h3>
+              <p className="np-panel-subtitle">Latest 5 Logistic Regression risk evaluations</p>
+            </div>
+            <SecondaryButton size="sm" onClick={() => onNavigate('history')}>
+              <span>View History</span>
+              <ArrowRight size={14} aria-hidden="true" />
+            </SecondaryButton>
+          </div>
+
+          {loading ? (
+            <SkeletonBlock height="180px" />
+          ) : recentPredictions.length === 0 ? (
+            <EmptyState
+              icon={Clock}
+              title="No Predictions Generated Yet"
+              description="Submit an 11-biomarker patient assessment to calculate individualized model probability."
+              actions={
+                <PrimaryButton size="sm" onClick={() => onNavigate('prediction')}>
+                  Run First Prediction
+                </PrimaryButton>
+              }
+            />
+          ) : (
+            <>
+              <div className="np-desktop-table-wrap">
+                <DataTableShell caption="Latest 5 Logistic Regression risk predictions">
+                  <thead>
+                    <tr>
+                      <th>Patient / Record</th>
+                      <th>Risk Band</th>
+                      <th>Estimate</th>
+                      <th style={{ textAlign: 'right' }}>Date</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recentPredictions.map((pred) => {
+                      const rawPid = String(pred.prediction_id || '')
+                      const rawAsmId = String(pred.assessment_id || '')
+                      const meta = lookupMaps.predMetaById.get(rawPid)
+                      const patientRef =
+                        pred.patient_reference ||
+                        pred.patient_reference_id ||
+                        meta?.patientRef ||
+                        lookupMaps.refByAsmId.get(rawAsmId) ||
+                        null
+                      const recordCode = meta?.predictionCode || rawPid.slice(0, 12) || '—'
+                      const prob = Number(pred.predicted_probability || 0)
+                      const isPositive = Number(pred.predicted_class) === 1
+                      const badgeTone = isPositive ? 'high' : prob >= 0.35 ? 'moderate' : 'low'
+                      const badgeText = isPositive ? 'Elevated (1)' : prob >= 0.35 ? 'Moderate (0)' : 'Lower (0)'
+                      const probPct = (prob * 100).toFixed(1)
+
+                      return (
+                        <tr key={rawPid || recordCode}>
+                          <td>
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '2px' }}>
+                              {patientRef ? (
+                                <strong style={{ color: 'var(--text-primary)' }}>{patientRef}</strong>
+                              ) : (
+                                <span className="np-code-chip np-tabular">{recordCode}</span>
+                              )}
+                              {patientRef && (
+                                <span className="np-tabular" style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                  {recordCode}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td>
+                            <StatusBadge tone={badgeTone} dot size="sm">
+                              {badgeText}
+                            </StatusBadge>
+                          </td>
+                          <td
+                            className="np-tabular"
+                            style={{
+                              fontWeight: 700,
+                              color: isPositive
+                                ? 'var(--risk-high-text)'
+                                : prob >= 0.35
+                                  ? 'var(--risk-moderate)'
+                                  : 'var(--risk-low)',
+                            }}
+                          >
+                            {probPct}%
+                          </td>
+                          <td className="np-tabular" style={{ textAlign: 'right', color: 'var(--text-muted)' }}>
+                            {formatTableDate(pred.created_at)}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </DataTableShell>
+              </div>
+
+              <div className="np-mobile-record-list" aria-label="Recent Predictions Mobile List">
+                {recentPredictions.map((pred) => {
+                  const rawPid = String(pred.prediction_id || '')
+                  const rawAsmId = String(pred.assessment_id || '')
+                  const meta = lookupMaps.predMetaById.get(rawPid)
+                  const patientRef =
+                    pred.patient_reference ||
+                    pred.patient_reference_id ||
+                    meta?.patientRef ||
+                    lookupMaps.refByAsmId.get(rawAsmId) ||
+                    null
+                  const recordCode = meta?.predictionCode || rawPid.slice(0, 12) || '—'
+                  const prob = Number(pred.predicted_probability || 0)
+                  const isPositive = Number(pred.predicted_class) === 1
+                  const badgeTone = isPositive ? 'high' : prob >= 0.35 ? 'moderate' : 'low'
+                  const badgeText = isPositive ? 'Elevated (1)' : prob >= 0.35 ? 'Moderate (0)' : 'Lower (0)'
+                  const probPct = (prob * 100).toFixed(1)
+
+                  return (
+                    <div key={`m-${rawPid || recordCode}`} className="np-mobile-record-card">
+                      <div className="np-mobile-record-top">
+                        <strong style={{ color: 'var(--text-primary)' }}>
+                          {patientRef || recordCode}
+                        </strong>
+                        <StatusBadge tone={badgeTone} dot size="sm">
+                          {badgeText}
+                        </StatusBadge>
+                      </div>
+                      <div className="np-mobile-record-meta">
+                        <span
+                          className="np-tabular"
                           style={{
-                            background: '#FFFFFF',
-                            color: '#1565D8',
-                            border: '1px solid #CBD5E1',
-                            padding: '4px 10px',
-                            borderRadius: '6px',
-                            fontSize: '0.76rem',
-                            fontWeight: 600,
-                            cursor: 'pointer',
+                            fontWeight: 700,
+                            fontSize: '0.95rem',
+                            color: isPositive
+                              ? 'var(--risk-high-text)'
+                              : prob >= 0.35
+                                ? 'var(--risk-moderate)'
+                                : 'var(--risk-low)',
                           }}
                         >
-                          View Details
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                          {probPct}% estimate
+                        </span>
+                        <span className="np-tabular">{formatTableDate(pred.created_at)}</span>
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            </>
           )}
-        </section>
-
-        {/* Panel B: Recent Predictions (Latest 5) */}
-        <section className="dashboard-panel-card" style={{
-          background: '#FFFFFF',
-          borderRadius: '16px',
-          border: '1px solid #DBEAFE',
-          padding: '1.75rem',
-          boxShadow: '0 2px 10px rgba(11, 31, 58, 0.04)',
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-            <div>
-              <h3 style={{ margin: 0, fontSize: '1.15rem', color: '#0B1F3A', fontWeight: 800 }}>
-                Recent Predictions
-              </h3>
-              <span style={{ fontSize: '0.78rem', color: '#64748B' }}>Latest 5 risk calculations by your account</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => onNavigate('history')}
-              style={{
-                background: '#F5F3FF',
-                color: '#7C3AED',
-                border: '1px solid #DDD6FE',
-                padding: '6px 12px',
-                borderRadius: '8px',
-                fontSize: '0.78rem',
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              View History &rarr;
-            </button>
-          </div>
-
-          {loading ? (
-            <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--text-muted)' }}>Loading predictions…</div>
-          ) : recentPredictions.length === 0 ? (
-            <div className="dash-empty-box" style={{ textAlign: 'center', padding: '3rem 1.5rem', background: '#F8FAFC', borderRadius: '12px', border: '1px dashed #CBD5E1' }}>
-              <div style={{ fontSize: '1.75rem', marginBottom: '8px' }}>⚡</div>
-              <h4 style={{ margin: '0 0 6px', color: '#0B1F3A', fontSize: '0.95rem' }}>No Predictions Generated Yet</h4>
-              <p style={{ margin: '0 0 14px', color: '#64748B', fontSize: '0.82rem', lineHeight: '1.5' }}>
-                Execute a prediction on any patient profile using Logistic Regression or Deep Neural Network.
-              </p>
-              <button
-                type="button"
-                onClick={() => onNavigate('prediction')}
-                style={{
-                  background: '#7C3AED',
-                  color: '#FFFFFF',
-                  border: 'none',
-                  padding: '8px 16px',
-                  borderRadius: '8px',
-                  fontSize: '0.82rem',
-                  fontWeight: 600,
-                  cursor: 'pointer',
-                }}
-              >
-                Run First Prediction
-              </button>
-            </div>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table className="recent-table" style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.84rem' }}>
-                <thead>
-                  <tr style={{ background: '#F8FAFC', borderBottom: '2px solid #E2E8F0', color: '#64748B' }}>
-                    <th style={{ padding: '10px 10px' }}>Pred ID</th>
-                    <th style={{ padding: '10px 10px' }}>Model</th>
-                    <th style={{ padding: '10px 10px' }}>Outcome</th>
-                    <th style={{ padding: '10px 10px' }}>Probability</th>
-                    <th style={{ padding: '10px 10px', textAlign: 'right' }}>Date</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {recentPredictions.map((pred) => {
-                    const isPositive = pred.predicted_class === 1
-                    return (
-                      <tr key={pred.prediction_id} style={{ borderBottom: '1px solid #F1F5F9' }}>
-                        <td style={{ padding: '10px 10px', fontFamily: 'monospace', fontWeight: 600, color: '#475569', fontSize: '0.78rem' }}>
-                          {pred.prediction_id?.substring(0, 10) || '—'}
-                        </td>
-                        <td style={{ padding: '10px 10px', fontWeight: 600, color: '#0B1F3A' }}>
-                          {pred.model_name?.includes('Neural') || pred.model_name?.includes('ANN') ? (
-                            <span style={{ color: '#7C3AED' }}>Deep ANN</span>
-                          ) : (
-                            <span style={{ color: '#1565D8' }}>Logistic Reg</span>
-                          )}
-                        </td>
-                        <td style={{ padding: '10px 10px' }}>
-                          <span style={{
-                            padding: '3px 8px',
-                            borderRadius: '12px',
-                            fontSize: '0.72rem',
-                            fontWeight: 700,
-                            background: isPositive ? '#FEE2E2' : '#DCFCE7',
-                            color: isPositive ? '#DC2626' : '#166534',
-                          }}>
-                            {isPositive ? 'Death Event (1)' : 'Survives (0)'}
-                          </span>
-                        </td>
-                        <td style={{ padding: '10px 10px', fontWeight: 700, color: isPositive ? '#DC2626' : '#1565D8' }}>
-                          {(pred.predicted_probability * 100).toFixed(1)}%
-                        </td>
-                        <td style={{ padding: '10px 10px', textAlign: 'right', color: '#64748B', fontSize: '0.76rem' }}>
-                          {formatDate(pred.created_at).split(',')[0]}
-                        </td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      </div>
+        </GlassCard>
+      </section>
     </div>
   )
 }

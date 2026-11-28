@@ -29,10 +29,12 @@ if (!hasOldBanner && !hasBannerClass) {
   process.exit(1);
 }
 
-// Check 2: Download PDF Button & Interaction Disclaimer present
-console.log('\n--- 2. VERIFY DOWNLOAD PDF BUTTON & DISCLAIMER ---');
+// Check 2: Download PDF Button & Filter Mode Controls present
+console.log('\n--- 2. VERIFY DOWNLOAD PDF BUTTON & FILTER CONTROLS ---');
 const hasDownloadBtn = jsxContent.includes('Download PDF') && jsxContent.includes('handleDownloadPdf');
-const hasDisclaimer = jsxContent.includes('Selecting a category only changes the content displayed on this page. It does not download a PDF. Use the');
+const hasFilterControls =
+  jsxContent.includes("setPdfFilterMode('exclude_checked')") &&
+  jsxContent.includes("setPdfFilterMode('include_checked')");
 if (hasDownloadBtn) {
   console.log('✓ PASS: Professional "Download PDF" button present in hero actions with icon.');
 } else {
@@ -40,44 +42,39 @@ if (hasDownloadBtn) {
   process.exit(1);
 }
 
-if (hasDisclaimer) {
-  console.log('✓ PASS: Interaction disclaimer accurately informs user about Category switching vs PDF download.');
+if (hasFilterControls) {
+  console.log('✓ PASS: PDF customization filter mode controls (Exclude / Include) present.');
 } else {
-  console.error('✗ FAIL: Interaction disclaimer missing.');
+  console.error('✗ FAIL: PDF customization filter mode controls missing.');
   process.exit(1);
 }
 
-// Check 3: Category C and F button layout fix
-console.log('\n--- 3. VERIFY CATEGORY C & F BUTTON LAYOUT ---');
-const hasGridClass = jsxContent.includes('counselling-cat-grid');
-const hasBtnContent = jsxContent.includes('counselling-cat-btn-content');
-const hasBtnTitle = jsxContent.includes('counselling-cat-btn-title');
-const hasNowrapEllipsisInBtn = /counselling-cat-btn.*whiteSpace:\s*['"]nowrap['"]/s.test(jsxContent);
+// Check 3: Category selector grid / tablist layout present cleanly without legacy nowrap ellipsis clipping
+console.log('\n--- 3. VERIFY CATEGORY TABLIST LAYOUT ---');
+const hasGridClass = jsxContent.includes('np-counselling-cats');
+const hasTablist = jsxContent.includes('role="tablist"') && jsxContent.includes('role="tab"');
+const hasNowrapEllipsisInBtn = /np-counselling-cats.*whiteSpace:\s*['"]nowrap['"]/s.test(jsxContent);
 
-if (hasGridClass && hasBtnContent && hasBtnTitle && !hasNowrapEllipsisInBtn) {
-  console.log('✓ PASS: Category navigation grid and button titles updated to responsive multi-line layout without nowrap/ellipsis clipping.');
+if (hasGridClass && hasTablist && !hasNowrapEllipsisInBtn) {
+  console.log('✓ PASS: Category tablist uses responsive .np-counselling-cats grid without nowrap clipping.');
 } else {
-  console.error('✗ FAIL: Button layout classes or style fix missing.');
+  console.error('✗ FAIL: Category tablist layout classes missing or clipped.');
   process.exit(1);
 }
 
-// Check 4: CSS responsive rules
-console.log('\n--- 4. VERIFY RESPONSIVE CSS IN INDEX.CSS ---');
-const cssPath = path.join(PROJECT_ROOT, 'frontend', 'src', 'index.css');
+// Check 4: CSS responsive rules in neural-pulse.css
+console.log('\n--- 4. VERIFY RESPONSIVE CSS IN NEURAL-PULSE.CSS ---');
+const cssPath = path.join(PROJECT_ROOT, 'frontend', 'src', 'styles', 'neural-pulse.css');
 const cssContent = fs.readFileSync(cssPath, 'utf8');
 
-const hasGridCss = cssContent.includes('.counselling-cat-grid') &&
-                   cssContent.includes('repeat(6, 1fr)') &&
-                   cssContent.includes('repeat(3, 1fr)') &&
-                   cssContent.includes('repeat(2, 1fr)');
-const hasBtnCss = cssContent.includes('.counselling-cat-btn-title') &&
-                  cssContent.includes('white-space: normal') &&
-                  cssContent.includes('min-height: 74px');
+const hasGridCss = cssContent.includes('.np-counselling-cats') &&
+                   cssContent.includes('repeat(3, minmax(0, 1fr))') &&
+                   cssContent.includes('repeat(2, minmax(0, 1fr))');
 
-if (hasGridCss && hasBtnCss) {
-  console.log('✓ PASS: Responsive grid (6 cols desktop, 3 cols tablet, 2 cols mobile) and min-height balancing configured in index.css.');
+if (hasGridCss) {
+  console.log('✓ PASS: Responsive grid (3 cols desktop, 2 cols tablet, 1 col mobile) configured in neural-pulse.css.');
 } else {
-  console.error('✗ FAIL: Responsive CSS rules missing or incomplete.');
+  console.error('✗ FAIL: Responsive .np-counselling-cats CSS rules missing or incomplete.');
   process.exit(1);
 }
 

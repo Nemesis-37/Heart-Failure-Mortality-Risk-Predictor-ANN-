@@ -1,17 +1,23 @@
-import React, { useState, useEffect } from 'react'
+import React, { useCallback, useEffect, useState, lazy, Suspense } from 'react'
+import { AnimatePresence } from 'motion/react'
 import UnifiedLogin from './UnifiedLogin.jsx'
-import DoctorRegister from './DoctorRegister.jsx'
-import DoctorOtpVerification from './DoctorOtpVerification.jsx'
-import AdminDashboard from './AdminDashboard.jsx'
-import DoctorDashboard from './DoctorDashboard.jsx'
-import PredictionResultsPage from './pages/PredictionResultsPage.jsx'
 import AppLayout from './layouts/AppLayout.jsx'
 import DashboardHome from './pages/DashboardHome.jsx'
-import PatientAssessmentsPage from './pages/PatientAssessmentsPage.jsx'
-import ClinicalGuidePage from './pages/ClinicalGuidePage.jsx'
-import PredictionHistoryPage from './pages/PredictionHistoryPage.jsx'
-import HeartHealthCounsellingPage from './pages/HeartHealthCounsellingPage.jsx'
 import { apiUrl, authorizedFetch } from './apiConfig.js'
+import { LoadingState, PageTransition, PrimaryButton } from './components/ui/index.js'
+import { clearClinicalLocalCaches } from './services/assessmentStore.js'
+import { clearAllSwrCache } from './utils/swrCache.js'
+
+// Code-split secondary routes and heavy analytics/auth flows for lean initial bundle
+const DoctorRegister = lazy(() => import('./DoctorRegister.jsx'))
+const DoctorOtpVerification = lazy(() => import('./DoctorOtpVerification.jsx'))
+const AdminDashboard = lazy(() => import('./AdminDashboard.jsx'))
+const DoctorDashboard = lazy(() => import('./DoctorDashboard.jsx'))
+const PredictionResultsPage = lazy(() => import('./pages/PredictionResultsPage.jsx'))
+const PatientAssessmentsPage = lazy(() => import('./pages/PatientAssessmentsPage.jsx'))
+const ClinicalGuidePage = lazy(() => import('./pages/ClinicalGuidePage.jsx'))
+const PredictionHistoryPage = lazy(() => import('./pages/PredictionHistoryPage.jsx'))
+const HeartHealthCounsellingPage = lazy(() => import('./pages/HeartHealthCounsellingPage.jsx'))
 
 const DOCTOR_AUTH_KEY = 'hf_predictor_doctor_auth_v1'
 
@@ -32,55 +38,58 @@ class PageErrorBoundary extends React.Component {
   render() {
     if (this.state.hasError) {
       return (
-        <div style={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: '#070B14',
-          color: '#E2E8F0',
-          padding: '2rem',
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-        }}>
-          <div style={{
-            maxWidth: '480px',
-            width: '100%',
-            background: '#0F172A',
-            border: '1px solid rgba(239, 68, 68, 0.35)',
-            borderRadius: '16px',
+        <div
+          style={{
+            minHeight: '100dvh',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            background: 'var(--bg-void, #04070D)',
+            color: 'var(--text-primary, #F8FAFC)',
             padding: '2rem',
-            textAlign: 'center',
-          }}>
-            <h2 style={{ margin: '0 0 0.75rem', fontSize: '1.25rem', color: '#F87171' }}>
+          }}
+        >
+          <div
+            className="np-surface np-surface-elevated"
+            style={{
+              maxWidth: '460px',
+              width: '100%',
+              borderColor: 'var(--risk-high-border, rgba(255,46,84,0.35))',
+              padding: '2rem',
+              textAlign: 'center',
+            }}
+          >
+            <h2 style={{ margin: '0 0 0.65rem', fontSize: '1.25rem', color: 'var(--risk-high, #FF2E54)' }}>
               Display Recovery Required
             </h2>
-            <p style={{ margin: '0 0 1.25rem', fontSize: '0.9rem', color: '#94A3B8', lineHeight: 1.5 }}>
+            <p style={{ margin: '0 0 1.25rem', fontSize: '0.9rem', color: 'var(--text-secondary, #94A3B8)', lineHeight: 1.5 }}>
               {this.state.errorMessage}
             </p>
-            <button
-              type="button"
+            <PrimaryButton
               onClick={() => {
                 this.setState({ hasError: false, errorMessage: '' })
                 if (this.props.onReset) this.props.onReset()
               }}
-              style={{
-                background: '#2563EB',
-                color: '#FFFFFF',
-                border: 'none',
-                borderRadius: '10px',
-                padding: '0.65rem 1.25rem',
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
             >
               Return to Safe View
-            </button>
+            </PrimaryButton>
           </div>
         </div>
       )
     }
     return this.props.children
   }
+}
+
+function RouteFallback() {
+  return (
+    <div style={{ maxWidth: '720px', margin: '3rem auto' }}>
+      <LoadingState
+        title="Loading Clinical Workspace Module"
+        description="Preparing interface components..."
+      />
+    </div>
+  )
 }
 
 export default function App() {
@@ -109,16 +118,38 @@ export default function App() {
   const [selectedRecordForPrediction, setSelectedRecordForPrediction] = useState(null)
   const [predictionDraft, setPredictionDraft] = useState(null)
   const [predictionResultState, setPredictionResultState] = useState(null)
+  const [recordsCrossFilter, setRecordsCrossFilter] = useState({ query: '', key: 0 })
   const [formSessionKey, setFormSessionKey] = useState(0)
   const [authMode, setAuthMode] = useState(() =>
-    sessionStorage.getItem('cardiopredict_admin_token') ? 'admin' : 'login',
+    typeof sessionStorage !== 'undefined' && sessionStorage.getItem('cardiopredict_admin_token') ? 'admin' : 'login'
   )
   const [pendingDoctor, setPendingDoctor] = useState(null)
 
-  // Sync latest doctor profile (including profile photo) on mount if logged in,
-  // and handle expired sessions cleanly so stale JWTs do not loop 401 requests.
+  const handleUpdateDoctorUser = useCallback((updatedFields) => {
+    setDoctorUser((prev) => {
+      if (!prev) return null
+      const merged = {
+        ...prev,
+        ...updatedFields,
+        profilePhotoUrl: updatedFields.profilePhotoUrl ?? prev.profilePhotoUrl ?? null,
+        profile_photo_url: updatedFields.profile_photo_url ?? prev.profile_photo_url ?? null,
+      }
+      try {
+        if (localStorage.getItem(DOCTOR_AUTH_KEY)) {
+          localStorage.setItem(DOCTOR_AUTH_KEY, JSON.stringify(merged))
+        } else if (sessionStorage.getItem(DOCTOR_AUTH_KEY)) {
+          sessionStorage.setItem(DOCTOR_AUTH_KEY, JSON.stringify(merged))
+        }
+      } catch {
+        // Storage fallback
+      }
+      return merged
+    })
+  }, [])
+
   useEffect(() => {
     const handleSessionExpired = () => {
+      clearAllSwrCache()
       setDoctorUser(null)
       setActivePage('dashboard')
       setSelectedRecordForPrediction(null)
@@ -137,7 +168,9 @@ export default function App() {
     window.addEventListener('cardiopredict:session-expired', handleSessionExpired)
 
     const token = localStorage.getItem('cardiopredict_access_token')
-    if (token && doctorUser) {
+    const hasStoredDoctor =
+      Boolean(localStorage.getItem(DOCTOR_AUTH_KEY) || sessionStorage.getItem(DOCTOR_AUTH_KEY))
+    if (token && hasStoredDoctor) {
       authorizedFetch('/auth/me')
         .then((res) => (res.ok ? res.json() : null))
         .then((data) => {
@@ -146,12 +179,7 @@ export default function App() {
               localStorage.getItem('cardiopredict_doctor_profile_photo') ||
               localStorage.getItem('cardiopredict_doctor_profile_photo_base64') ||
               localStorage.getItem(`cardiopredict_photo_${data.email}`)
-            const finalPhoto =
-              data.profile_photo_url ||
-              localSavedPhoto ||
-              doctorUser?.profilePhotoUrl ||
-              doctorUser?.profile_photo_url ||
-              null
+            const finalPhoto = data.profile_photo_url || localSavedPhoto || null
             handleUpdateDoctorUser({
               name: data.full_name,
               email: data.email,
@@ -163,30 +191,18 @@ export default function App() {
             })
           }
         })
-        .catch(() => {})
+        .catch(() => { })
     }
 
     return () => window.removeEventListener('cardiopredict:session-expired', handleSessionExpired)
-  }, [])
-
-  const handleUpdateDoctorUser = (updatedFields) => {
-    setDoctorUser((prev) => {
-      if (!prev) return null
-      const merged = { ...prev, ...updatedFields }
-      try {
-        if (localStorage.getItem(DOCTOR_AUTH_KEY)) {
-          localStorage.setItem(DOCTOR_AUTH_KEY, JSON.stringify(merged))
-        } else if (sessionStorage.getItem(DOCTOR_AUTH_KEY)) {
-          sessionStorage.setItem(DOCTOR_AUTH_KEY, JSON.stringify(merged))
-        }
-      } catch {
-        // Storage fallback
-      }
-      return merged
-    })
-  }
+  }, [handleUpdateDoctorUser])
 
   const handleLogin = (role, profile, authResponse, rememberMe) => {
+    clearAllSwrCache()
+    clearClinicalLocalCaches()
+    setSelectedRecordForPrediction(null)
+    setPredictionDraft(null)
+    setPredictionResultState(null)
     if (role === 'ADMIN') {
       sessionStorage.setItem('cardiopredict_admin_token', authResponse.access_token)
       sessionStorage.setItem('cardiopredict_admin_profile', JSON.stringify(profile))
@@ -227,6 +243,8 @@ export default function App() {
   }
 
   const handleLogout = async () => {
+    clearAllSwrCache()
+    clearClinicalLocalCaches()
     const refreshToken = localStorage.getItem('cardiopredict_refresh_token')
     if (refreshToken) {
       try {
@@ -258,15 +276,19 @@ export default function App() {
     }
   }
 
+  const scrollToTopSafe = () => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') {
+      window.scrollTo({ top: 0, behavior: 'smooth' })
+    }
+  }
+
   const handleSelectRecordForPrediction = (record) => {
     setSelectedRecordForPrediction(record)
     setPredictionDraft(null)
     setPredictionResultState(null)
     setFormSessionKey((k) => k + 1)
     setActivePage('prediction')
-    if (typeof window !== 'undefined' && window.scrollTo) {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
+    scrollToTopSafe()
   }
 
   const handlePredictionSuccess = (resultPayload) => {
@@ -275,17 +297,13 @@ export default function App() {
       setPredictionDraft(resultPayload.draft)
     }
     setActivePage('prediction-results')
-    if (typeof window !== 'undefined' && window.scrollTo) {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
+    scrollToTopSafe()
   }
 
   const handleBackToPatientForm = () => {
     setFormSessionKey((k) => k + 1)
     setActivePage('prediction')
-    if (typeof window !== 'undefined' && window.scrollTo) {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
+    scrollToTopSafe()
   }
 
   const handleStartNewAssessment = () => {
@@ -294,13 +312,11 @@ export default function App() {
     setPredictionResultState(null)
     setFormSessionKey((k) => k + 1)
     setActivePage('prediction')
-    if (typeof window !== 'undefined' && window.scrollTo) {
-      window.scrollTo({ top: 0, behavior: 'smooth' })
-    }
+    scrollToTopSafe()
   }
 
   if (!doctorUser) {
-    let authView = null
+    let authView
     if (authMode === 'register') {
       authView = (
         <DoctorRegister
@@ -316,9 +332,7 @@ export default function App() {
         <DoctorOtpVerification
           email={pendingDoctor?.email || ''}
           doctorData={pendingDoctor}
-          onVerifiedSuccess={() => {
-            // Keep on verification page to display success screen with instructions
-          }}
+          onVerifiedSuccess={() => { }}
           onNavigateToLogin={() => setAuthMode('login')}
         />
       )
@@ -339,7 +353,9 @@ export default function App() {
 
     return (
       <PageErrorBoundary key={`auth-${authMode}`} onReset={() => setAuthMode('login')}>
-        {authView}
+        <Suspense fallback={<RouteFallback />}>
+          {authView}
+        </Suspense>
       </PageErrorBoundary>
     )
   }
@@ -358,60 +374,84 @@ export default function App() {
           } else if (page !== 'prediction-results') {
             setSelectedRecordForPrediction(null)
           }
+          setRecordsCrossFilter((prev) => ({ query: '', key: prev.key + 1 }))
           setActivePage(page)
+          scrollToTopSafe()
         }}
         onUpdateDoctorUser={handleUpdateDoctorUser}
       >
-        {activePage === 'dashboard' && (
-          <DashboardHome doctorUser={doctorUser} onNavigate={setActivePage} />
-        )}
+        <Suspense fallback={<RouteFallback />}>
+          <AnimatePresence mode="wait">
+            <PageTransition pageKey={activePage}>
+              {activePage === 'dashboard' && (
+                <DashboardHome doctorUser={doctorUser} onNavigate={setActivePage} />
+              )}
 
-        {activePage === 'prediction' && (
-          <DoctorDashboard
-            key={selectedRecordForPrediction ? `rec-${selectedRecordForPrediction.id}-${formSessionKey}` : `pred-form-${formSessionKey}`}
-            doctorUser={doctorUser}
-            onLogout={handleLogout}
-            embedded={true}
-            initialRecord={selectedRecordForPrediction}
-            initialDraft={predictionDraft}
-            onPredictionSuccess={handlePredictionSuccess}
-            onUpdateDoctorUser={handleUpdateDoctorUser}
-          />
-        )}
+              {activePage === 'prediction' && (
+                <DoctorDashboard
+                  key={selectedRecordForPrediction ? `rec-${selectedRecordForPrediction.id}-${formSessionKey}` : `pred-form-${formSessionKey}`}
+                  doctorUser={doctorUser}
+                  onLogout={handleLogout}
+                  embedded={true}
+                  initialRecord={selectedRecordForPrediction}
+                  initialDraft={predictionDraft}
+                  onPredictionSuccess={handlePredictionSuccess}
+                  onUpdateDoctorUser={handleUpdateDoctorUser}
+                />
+              )}
 
-        {activePage === 'prediction-results' && (
-          <PredictionResultsPage
-            resultState={predictionResultState}
-            onBackToForm={handleBackToPatientForm}
-            onNewAssessment={handleStartNewAssessment}
-          />
-        )}
+              {activePage === 'prediction-results' && (
+                <PredictionResultsPage
+                  resultState={predictionResultState}
+                  doctorUser={doctorUser}
+                  onUpdateResultState={setPredictionResultState}
+                  onBackToForm={handleBackToPatientForm}
+                  onNewAssessment={handleStartNewAssessment}
+                  onBackToDashboard={() => setActivePage('dashboard')}
+                  onNavigateToAssessments={() => setActivePage('assessments')}
+                  onNavigateToHistory={() => setActivePage('history')}
+                />
+              )}
 
-        {activePage === 'assessments' && (
-          <PatientAssessmentsPage
-            doctorUser={doctorUser}
-            onNavigate={setActivePage}
-            onSelectForPrediction={handleSelectRecordForPrediction}
-          />
-        )}
+              {activePage === 'assessments' && (
+                <PatientAssessmentsPage
+                  key={`asm-${recordsCrossFilter.key}`}
+                  doctorUser={doctorUser}
+                  initialSearch={recordsCrossFilter.query}
+                  onNavigate={setActivePage}
+                  onSelectForPrediction={handleSelectRecordForPrediction}
+                  onNavigateToHistory={(query = '') => {
+                    setRecordsCrossFilter((prev) => ({ query, key: prev.key + 1 }))
+                    setActivePage('history')
+                    scrollToTopSafe()
+                  }}
+                />
+              )}
 
-        {activePage === 'parameters' && (
-          <ClinicalGuidePage onNavigate={setActivePage} />
-        )}
+              {activePage === 'parameters' && (
+                <ClinicalGuidePage onNavigate={setActivePage} />
+              )}
 
-        {activePage === 'history' && (
-          <PredictionHistoryPage
-            doctorUser={doctorUser}
-            onNavigate={setActivePage}
-            onSelectAssessment={() => {
-              setActivePage('assessments')
-            }}
-          />
-        )}
+              {activePage === 'history' && (
+                <PredictionHistoryPage
+                  key={`hist-${recordsCrossFilter.key}`}
+                  doctorUser={doctorUser}
+                  initialSearch={recordsCrossFilter.query}
+                  onNavigate={setActivePage}
+                  onSelectAssessment={(query = '') => {
+                    setRecordsCrossFilter((prev) => ({ query, key: prev.key + 1 }))
+                    setActivePage('assessments')
+                    scrollToTopSafe()
+                  }}
+                />
+              )}
 
-        {activePage === 'counselling' && (
-          <HeartHealthCounsellingPage onNavigate={setActivePage} />
-        )}
+              {activePage === 'counselling' && (
+                <HeartHealthCounsellingPage onNavigate={setActivePage} />
+              )}
+            </PageTransition>
+          </AnimatePresence>
+        </Suspense>
       </AppLayout>
     </PageErrorBoundary>
   )

@@ -62,7 +62,10 @@ def run_e2e():
     db = SessionLocal()
     run_id = uuid.uuid4().hex[:6]
 
-    # Test Doctor Identities
+    # Test Admin & Doctor Identities
+    e2e_admin_id = str(uuid.uuid4())
+    e2e_admin_email = f"e2e-admin-{run_id}@example.org"
+    e2e_admin_pw = f"E2EAdmin@{run_id}!"
     doc_email_a = f"dr.e2e_a_{run_id}@hospital.org"
     doc_email_b = f"dr.e2e_b_{run_id}@hospital.org"
     doc_pass = "ClinicalPass2026!"
@@ -71,6 +74,19 @@ def run_e2e():
     asm_id = None
 
     try:
+        db.add(
+            Administrator(
+                admin_id=e2e_admin_id,
+                username=e2e_admin_email,
+                email=e2e_admin_email,
+                password_hash=hash_password(e2e_admin_pw),
+                full_name="E2E Test Administrator",
+                role="Super Administrator",
+                is_active=True,
+            )
+        )
+        db.commit()
+
         # ===================================================================
         # WORKFLOW A: ADMINISTRATOR
         # ===================================================================
@@ -79,7 +95,7 @@ def run_e2e():
         print("-" * 60)
 
         # A1: Admin Login
-        admin_req = DoctorLoginRequest(email="debashish.g333@gmail.com", password="admin_debashish123")
+        admin_req = DoctorLoginRequest(email=e2e_admin_email, password=e2e_admin_pw)
         admin_login_res = doctor_login(payload=admin_req, db=db)
         assert admin_login_res.role == "ADMIN", "Expected role ADMIN"
         admin_token = admin_login_res.access_token
@@ -89,7 +105,7 @@ def run_e2e():
 
         # A2: Admin Security Context
         current_admin = get_current_admin(authorization=f"Bearer {admin_token}")
-        assert current_admin.email == "debashish.g333@gmail.com"
+        assert current_admin.email == e2e_admin_email
         record("Workflow A: Admin Security Context & RBAC", "PASS", f"Verified Super Administrator ID: {current_admin.admin_id[:8]}...")
 
         # A3: Admin Dashboard Overview
@@ -310,6 +326,7 @@ def run_e2e():
             if doc_b_id:
                 db.query(DoctorSession).filter(DoctorSession.doctor_id == doc_b_id).delete()
                 db.query(Doctor).filter(Doctor.doctor_id == doc_b_id).delete()
+            db.query(Administrator).filter(Administrator.admin_id == e2e_admin_id).delete()
             db.commit()
             record("Cleanup: Ephemeral Test Records Removed", "PASS", "Database left in clean state")
         except Exception as clean_e:

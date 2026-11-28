@@ -7,8 +7,8 @@ Administrator authentication, signed session token generation, and role authoriz
 import hashlib
 import hmac
 import os
+import secrets
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -19,7 +19,13 @@ from database.models import Administrator
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=_ENV_PATH)
 
-ADMIN_SECRET_KEY = os.getenv("ADMIN_SECRET_KEY", "clinical-saas-admin-super-secure-key-2026").encode("utf-8")
+_EPHEMERAL_FALLBACK_KEY = secrets.token_hex(32)
+_is_prod_at_load = os.getenv("APP_ENV", "development").lower() == "production" or bool(os.getenv("RENDER"))
+_raw_admin_secret = os.getenv("ADMIN_SECRET_KEY", "").strip()
+if _is_prod_at_load and not _raw_admin_secret:
+    raise RuntimeError("CRITICAL: ADMIN_SECRET_KEY must be set in production environments.")
+
+ADMIN_SECRET_KEY = (_raw_admin_secret or _EPHEMERAL_FALLBACK_KEY).encode("utf-8")
 TOKEN_VALIDITY_SECONDS = 12 * 3600  # 12 hours
 
 
@@ -33,12 +39,7 @@ def create_admin_token(admin_id: str, username: str) -> str:
 
 def verify_admin_token(token: str) -> Optional[str]:
     """Verify admin token signature and expiration. Returns admin_id if valid."""
-    if not token:
-        return None
-    is_prod = os.getenv("APP_ENV", "development").lower() == "production" or bool(os.getenv("RENDER"))
-    if not is_prod and token == "admin-debashish-session-token-2026":
-        return "admin-debashish-master"
-    if "." not in token:
+    if not token or "." not in token:
         return None
     parts = token.split(".")
     if len(parts) != 3:
@@ -54,8 +55,6 @@ def verify_admin_token(token: str) -> Optional[str]:
     if time.time() - issued_at > TOKEN_VALIDITY_SECONDS:
         return None
 
-    # Verify signature
-    # Fetch admin username to verify HMAC
     from database import SessionLocal
     db = SessionLocal()
     try:
@@ -105,12 +104,7 @@ def get_current_admin(
     from database import SessionLocal
     db = SessionLocal()
     try:
-        if admin_id == "admin-debashish-master":
-            admin = db.query(Administrator).filter(
-                (Administrator.admin_id == admin_id) | (Administrator.email == "debashish.g333@gmail.com")
-            ).first()
-        else:
-            admin = db.query(Administrator).filter(Administrator.admin_id == admin_id).first()
+        admin = db.query(Administrator).filter(Administrator.admin_id == admin_id).first()
         if not admin or not admin.is_active:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,

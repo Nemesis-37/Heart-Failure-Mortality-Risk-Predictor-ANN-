@@ -32,6 +32,11 @@ export function ThemeProvider({ children }) {
       root.setAttribute('data-theme', 'light')
     }
 
+    const themeMeta = document.querySelector('meta[name="theme-color"]')
+    if (themeMeta) {
+      themeMeta.setAttribute('content', theme === 'dark' ? '#04070D' : '#F2F6FC')
+    }
+
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme)
     } catch {

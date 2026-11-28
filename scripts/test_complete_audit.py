@@ -118,36 +118,61 @@ except Exception as e:
 # ===========================================================================
 print("\n--- PHASE 3: AUTHENTICATION & SECURITY AUDIT ---")
 try:
+    import uuid
     from auth.router import doctor_login
     from auth.schemas import DoctorLoginRequest
+    from auth.security import hash_password
     from database import SessionLocal
+    from database.models import Administrator
     from admin.security import verify_admin_token
 
     db = SessionLocal()
-
-    # 1. Administrator Login
-    admin_req = DoctorLoginRequest(email="debashish.g333@gmail.com", password="admin_debashish123")
-    admin_res = doctor_login(payload=admin_req, db=db)
-    assert admin_res.role == "ADMIN", f"Expected ADMIN role, got {admin_res.role}"
-    assert admin_res.admin.email == "debashish.g333@gmail.com"
-    assert verify_admin_token(admin_res.access_token) is not None
-    record("Unified Administrator Login", "PASS", f"Role: {admin_res.role}, Admin: {admin_res.admin.full_name}")
-
-    # 2. Reject Bad Password
+    audit_admin_id = str(uuid.uuid4())
+    audit_admin_email = f"audit-admin-{audit_admin_id[:8]}@example.org"
+    audit_admin_pw = f"AuditAdmin@{audit_admin_id[:8]}!"
     try:
-        bad_req = DoctorLoginRequest(email="debashish.g333@gmail.com", password="WrongPassword999!")
-        doctor_login(payload=bad_req, db=db)
-        record("Invalid Credentials Rejection", "FAIL", "Allowed login with wrong password")
-    except Exception:
-        record("Invalid Credentials Rejection", "PASS", "HTTP 401 correctly returned")
+        db.add(
+            Administrator(
+                admin_id=audit_admin_id,
+                username=audit_admin_email,
+                email=audit_admin_email,
+                password_hash=hash_password(audit_admin_pw),
+                full_name="Audit Test Administrator",
+                role="Super Administrator",
+                is_active=True,
+            )
+        )
+        db.commit()
 
-    # 3. Reject Pending Doctor
-    try:
-        pending_req = DoctorLoginRequest(email="doca_aa8d12df@hospital.org", password="DoctorPass123!")
-        doctor_login(payload=pending_req, db=db)
-        record("Pending Doctor Access Restriction", "FAIL", "Pending doctor was allowed to log in")
-    except Exception as e:
-        record("Pending Doctor Access Restriction", "PASS", "Pending doctor correctly rejected with status 403")
+        # 1. Administrator Login
+        admin_req = DoctorLoginRequest(email=audit_admin_email, password=audit_admin_pw)
+        admin_res = doctor_login(payload=admin_req, db=db)
+        assert admin_res.role == "ADMIN", f"Expected ADMIN role, got {admin_res.role}"
+        assert admin_res.admin.email == audit_admin_email
+        assert verify_admin_token(admin_res.access_token) is not None
+        record("Unified Administrator Login", "PASS", f"Role: {admin_res.role}, Admin: {admin_res.admin.full_name}")
+
+        # 2. Reject Bad Password
+        try:
+            bad_req = DoctorLoginRequest(email=audit_admin_email, password="WrongPassword999!")
+            doctor_login(payload=bad_req, db=db)
+            record("Invalid Credentials Rejection", "FAIL", "Allowed login with wrong password")
+        except Exception:
+            record("Invalid Credentials Rejection", "PASS", "HTTP 401 correctly returned")
+
+        # 3. Reject Pending Doctor
+        try:
+            pending_req = DoctorLoginRequest(email="doca_aa8d12df@hospital.org", password="DoctorPass123!")
+            doctor_login(payload=pending_req, db=db)
+            record("Pending Doctor Access Restriction", "FAIL", "Pending doctor was allowed to log in")
+        except Exception as e:
+            record("Pending Doctor Access Restriction", "PASS", "Pending doctor correctly rejected with status 403")
+    finally:
+        existing_admin = db.query(Administrator).filter(Administrator.admin_id == audit_admin_id).first()
+        if existing_admin:
+            db.delete(existing_admin)
+            db.commit()
+        db.close()
 
 except Exception as e:
     record("Authentication Audit", "FAIL", str(e))

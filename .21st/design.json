@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "project": {
+    "name": "CardioPredict — Heart Failure Mortality Risk Predictor",
+    "productType": "Clinical Decision-Support & Mortality Risk Analytics SaaS",
+    "stack": [
+      "react@18.3",
+      "vite@6.0",
+      "tailwindcss@4.3",
+      "typescript",
+      "motion/react@14.14",
+      "lucide-react@1.81"
+    ]
+  },
+  "sources": {
+    "tokens": [
+      "frontend/src/styles/neural-pulse.css"
+    ],
+    "components": [
+      "frontend/src/components/ui"
+    ],
+    "assets": [
+      "frontend/index.html"
+    ],
+    "instructions": [
+      "results/uiux_workflow/NEURAL_PULSE_DESIGN_SYSTEM.md"
+    ]
+  },
+  "design": {
+    "colorMode": "dual (dark-first Neural Pulse obsidian + Clinical Frost light)",
+    "colors": {
+      "bg-void": "#04070D",
+      "bg-primary": "#070D18",
+      "bg-secondary": "#0B1220",
+      "surface-glass": "rgba(11, 17, 32, 0.78)",
+      "surface-card-content": "rgba(11, 18, 32, 0.94)",
+      "surface-elevated": "rgba(22, 33, 55, 0.82)",
+      "accent-cyan": "#00F0FF",
+      "accent-blue": "#0072FF",
+      "accent-violet": "#8B5CF6",
+      "text-primary": "#F8FAFC",
+      "text-secondary": "#94A3B8",
+      "text-muted": "#8496AE",
+      "risk-low": "#10B981",
+      "risk-moderate": "#F59E0B",
+      "risk-high": "#FF2E54"
+    },
+    "typography": {
+      "sans": "-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'SF Pro Text', 'Inter', system-ui, sans-serif",
+      "mono": "ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, monospace",
+      "numerals": "tabular-nums"
+    },
+    "spacing": {
+      "unit": "4px/8px grid (--space-1..--space-12)"
+    },
+    "radius": {
+      "sm": "8px",
+      "md": "12px",
+      "lg": "16px",
+      "xl": "22px",
+      "pill": "9999px"
+    },
+    "shadows": {
+      "glass": "0 12px 36px -8px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06)",
+      "elevated": "0 20px 50px -12px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.08)"
+    },
+    "motion": {
+      "library": "motion/react",
+      "curve": "cubic-bezier(0.22, 1, 0.36, 1)",
+      "reducedMotion": "user"
+    },
+    "density": "clinical-balanced"
+  },
+  "components": {
+    "installed": [
+      "AppShell",
+      "Sidebar",
+      "TopNavigation",
+      "PageHeader",
+      "GlassCard",
+      "PrimaryButton",
+      "SecondaryButton",
+      "MetricCard",
+      "ClinicalInput",
+      "SegmentedToggle",
+      "RiskIndicator",
+      "ProbabilityRing",
+      "FeatureImpactChart",
+      "FeatureExplanationCard",
+      "LogitMathAccordion",
+      "CommandPalette",
+      "LoadingState",
+      "EmptyState",
+      "ErrorState"
+    ],
+    "preferredPrimitives": [
+      "frontend/src/components/ui/index.js"
+    ],
+    "patterns": [
+      "Liquid Glass functional layer vs standard opaque content layer",
+      "Multi-modal clinical status encoding (color + icon + text)",
+      "11-feature validated clinical prediction workflow"
+    ]
+  },
+  "constraints": {
+    "must": [
+      "Preserve Logistic Regression inference, 0.50 threshold, and 11 clinical features without modifying ML artifacts",
+      "Maintain >= 4.5:1 WCAG AA text contrast in both dark and light themes",
+      "Maintain >= 44px mobile touch targets and visible keyboard focus rings",
+      "Respect prefers-reduced-motion, prefers-reduced-transparency, and prefers-contrast"
+    ],
+    "avoid": [
+      "Emojis as UI icons",
+      "Non-semantic clickable div elements",
+      "Blur stacked on blur inside dense content cards",
+      "Fabricated clinical cohorts, metrics, or patient data"
+    ]
+  },
+  "decisions": [
+    "2026-11-28: Adopted WCAG AA dark muted text #8496AE (6.20:1 on #0B1220) and accessible Clinical Frost light tokens (#0369A1 accent, #047857 low, #B45309 moderate, #BE123C high)",
+    "2026-11-28: Separated functional Liquid Glass navigation/modals (--surface-glass) from standard clinical content cards (--surface-card-content)"
+  ],
+  "evidence": [
+    "results/uiux_workflow/STAGE_1_DESIGN_TOOLS_AUDIT.md",
+    "results/uiux_workflow/NEURAL_PULSE_DESIGN_SYSTEM.md"
+  ],
+  "generatedAt": "2026-11-28T13:45:00.000Z"
+}

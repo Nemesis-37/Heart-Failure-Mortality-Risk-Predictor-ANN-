@@ -357,10 +357,12 @@ def run_full_suite():
             assert exc.status_code in (401, 403)
             print(f"   ✓ Demo doctor hardcoded credentials rejected in production mode (HTTP {exc.status_code}).")
 
-        # Test 2: Demo admin token is rejected in production
+        # Test 2: Legacy hardcoded demo admin token is rejected in ALL modes (MED-02)
         admin_demo_res = verify_admin_token("admin-debashish-session-token-2026")
-        assert admin_demo_res is None, "Demo admin token MUST return None in production mode!"
-        print("   ✓ Hardcoded demo admin session token strictly disabled in production mode.")
+        assert admin_demo_res is None, "Legacy static admin token MUST return None!"
+        os.environ["APP_ENV"] = "development"
+        assert verify_admin_token("admin-debashish-session-token-2026") is None, "Static admin token MUST be disabled in development too!"
+        print("   ✓ Hardcoded static admin session token strictly disabled across all environments.")
 
         # Test 3: Demo doctor seeding is disabled in production
         main._seed_demo_doctor_on_startup()

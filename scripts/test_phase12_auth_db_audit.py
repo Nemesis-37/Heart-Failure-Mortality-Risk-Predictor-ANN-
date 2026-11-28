@@ -267,10 +267,27 @@ def run_phase12_auth_db_audit():
         # PART 3D: ADMIN APPROVAL WORKFLOW
         # ======================================================================
         print("\n--- [PART 3D] Admin Approval Workflow ---")
+        # Seed isolated ephemeral test administrator for this audit run
+        p12_admin_id = str(uuid.uuid4())
+        p12_admin_email = f"p12-admin-{p12_admin_id[:8]}@example.org"
+        p12_admin_pw = f"P12Admin@{p12_admin_id[:8]}!"
+        db.add(
+            Administrator(
+                admin_id=p12_admin_id,
+                username=p12_admin_email,
+                email=p12_admin_email,
+                password_hash=hash_password(p12_admin_pw),
+                full_name="Phase 12 Test Administrator",
+                role="Super Administrator",
+                is_active=True,
+            )
+        )
+        db.commit()
+
         # 1. Admin Login
         admin_login = client.post("/auth/login", json={
-            "email": "debashish.g333@gmail.com",
-            "password": "admin_debashish123",
+            "email": p12_admin_email,
+            "password": p12_admin_pw,
         })
         record_test("T36_ADMIN_LOGIN_SUCCESS", "Hospital administrator login returns HTTP 200", admin_login.status_code == 200)
         admin_token = admin_login.json().get("access_token")
@@ -390,6 +407,7 @@ def run_phase12_auth_db_audit():
             for ta in test_ass:
                 db.query(Prediction).filter(Prediction.assessment_id == ta.id).delete()
                 db.delete(ta)
+            db.query(Administrator).filter(Administrator.email.like("p12-admin-%@example.org")).delete(synchronize_session=False)
             db.commit()
         except Exception as e:
             print(f"Cleanup warning: {e}")

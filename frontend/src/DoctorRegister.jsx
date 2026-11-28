@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useId } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { getAuthCandidateUrls } from './apiConfig.js'
 import { safeParseResponse, parseApiError } from './utils/apiErrorHelper.js'
 import MedicalAiVisualizer from './components/MedicalAiVisualizer.jsx'
@@ -226,7 +227,9 @@ export default function DoctorRegister({ onNavigateToLogin, onRegisterSuccess })
         }
         try {
           window.scrollTo({ top: 0, behavior: 'smooth' })
-        } catch (_) {}
+        } catch {
+          // Scroll fallback
+        }
         return
       }
 
@@ -245,7 +248,9 @@ export default function DoctorRegister({ onNavigateToLogin, onRegisterSuccess })
         if (successfulData.dev_otp_code) {
           sessionStorage.setItem('cardiopredict_dev_otp_code', successfulData.dev_otp_code)
         }
-      } catch (_) {}
+      } catch {
+        // Storage fallback
+      }
 
       setRegisteredDoctor(doctorProfile)
       setRegistrationComplete(true)
@@ -291,7 +296,7 @@ export default function DoctorRegister({ onNavigateToLogin, onRegisterSuccess })
               Physician Registration &amp; Credential Verification
             </h1>
             <p className="auth-hero-desc" style={{ marginTop: '0.75rem' }}>
-              Register your medical qualifications to evaluate heart failure mortality risk using dual-engine Artificial Neural Network and calibrated Logistic Regression diagnostic models.
+              Register your medical qualifications to evaluate heart failure mortality risk using CardioPredict&apos;s calibrated Logistic Regression clinical intelligence workflow.
             </p>
           </div>
 
@@ -350,7 +355,7 @@ export default function DoctorRegister({ onNavigateToLogin, onRegisterSuccess })
               </div>
               <div className="auth-feature-item-content">
                 <h3>Clinical Inference Platform</h3>
-                <p>Instant access to dual ANN and Logistic Regression cardiology evaluation tools once approved.</p>
+                <p>Instant access to structured 11-parameter patient assessments and feature contribution dashboards once approved.</p>
               </div>
             </div>
           </div>
@@ -368,6 +373,14 @@ export default function DoctorRegister({ onNavigateToLogin, onRegisterSuccess })
       {/* ───── RIGHT PANEL: Registration Form ───── */}
       <div className="auth-right-panel">
         <div className="auth-form-card register-wide">
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={registrationComplete ? 'complete' : 'form'}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            >
 
           {/* Registration Success Confirmation */}
           {registrationComplete ? (
@@ -926,6 +939,8 @@ export default function DoctorRegister({ onNavigateToLogin, onRegisterSuccess })
               </div>
             </>
           )}
+            </motion.div>
+          </AnimatePresence>
 
         </div>
       </div>

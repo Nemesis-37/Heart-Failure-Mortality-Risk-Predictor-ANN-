@@ -94,7 +94,7 @@ def run_tests():
 
     admin_username = f"admin_{run_id}"
     admin_initial_pwd = "InitialAdminPass2026!"
-    admin_email = "debashish.g333@gmail.com"
+    admin_email = f"admin_{run_id}@example.org"
 
     # Pre-clean any leftover test admin records
     db.query(Administrator).filter(

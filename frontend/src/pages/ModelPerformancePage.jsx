@@ -48,11 +48,11 @@ export const MODEL_DATA = {
     framework: 'PyTorch (nn.Module)',
     evalMethod: '5-Fold Stratified Cross-Validation',
     architecture: '11 → 32 → 16 → 1 (Tuned Best Architecture)',
-    productionArchitecture: '11 → 64 → 32 → 1 (ann_model.pth Checkpoint)',
+    checkpointArchitecture: '11 → 64 → 32 → 1 (ann_model.pth Checkpoint)',
     color: '#8b5cf6',
     colorLight: '#ede9fe',
     colorBorder: '#ddd6fe',
-    status: 'Production Active',
+    status: 'Research Benchmark',
     metrics: {
       accuracy: 74.60,
       precision: 63.51,
@@ -354,7 +354,7 @@ export default function ModelPerformancePage({ onNavigate }) {
             </div>
             <div className="model-live-status">
               <span className="status-live-dot ann-dot" />
-              <span>PyTorch Active</span>
+              <span>Research Benchmark</span>
             </div>
           </div>
 
@@ -399,7 +399,7 @@ export default function ModelPerformancePage({ onNavigate }) {
               <span className="spec-val font-mono">11 → 32 → 16 → 1 (Top Tuned)</span>
             </div>
             <div className="spec-item-row">
-              <span className="spec-lbl">Production Checkpoint</span>
+              <span className="spec-lbl">Research Checkpoint</span>
               <span className="spec-val font-mono">11 → 64 → 32 → 1 (ann_model.pth)</span>
             </div>
             {MODEL_DATA.ann.specs.slice(1).map((item, idx) => (

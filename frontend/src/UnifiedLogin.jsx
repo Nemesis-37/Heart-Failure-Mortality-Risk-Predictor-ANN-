@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
 import { API_BASE_URL, getAuthCandidateUrls } from './apiConfig.js'
 import './AuthPages.css'
 
@@ -54,48 +55,11 @@ export default function UnifiedLogin({ onLogin, onNavigateToRegister }) {
     const cleanEmail = (loginEmail || '').trim().toLowerCase()
     const cleanPassword = (loginPassword || '').trim()
 
-    const isDemoDoctorCreds =
-      cleanEmail === 'dr.carter@hospital.org' &&
-      cleanPassword === 'demo-doctor-2026'
-
     const executeAdminLogin = (token, profile) => {
       if (!token || !profile) return
       sessionStorage.setItem('cardiopredict_admin_token', token)
       sessionStorage.setItem('cardiopredict_admin_profile', JSON.stringify(profile))
       onLogin('ADMIN', profile, { access_token: token, role: 'ADMIN', admin: profile }, isRememberMe)
-    }
-
-    const executeDemoDoctorLogin = () => {
-      const savedPhoto =
-        localStorage.getItem('cardiopredict_doctor_profile_photo') ||
-        localStorage.getItem('cardiopredict_doctor_profile_photo_base64') ||
-        localStorage.getItem('cardiopredict_photo_dr.carter@hospital.org') ||
-        null
-      const demoProfile = {
-        doctorId: 'demo-carter-local-2026',
-        email: 'dr.carter@hospital.org',
-        name: 'Dr. Julian Carter, MD',
-        degree: 'MD, FACC',
-        registrationNumber: 'DEMO-CARTER-2026',
-        registrationCouncil: 'Medical Licensing Board',
-        role: 'MD, FACC • Attending Cardiologist',
-        department: 'Cardiovascular Medicine',
-        avatarInitials: 'JC',
-        verificationStatus: 'APPROVED',
-        profilePhotoUrl: savedPhoto,
-        profile_photo_url: savedPhoto,
-      }
-      const demoAuth = {
-        status: 'success',
-        role: 'DOCTOR',
-        access_token: 'demo-access-token-carter-2026',
-        token_type: 'Bearer',
-        expires_in: 86400,
-        doctor: demoProfile,
-      }
-      localStorage.setItem('cardiopredict_access_token', demoAuth.access_token)
-      localStorage.setItem('cardiopredict_current_doctor', JSON.stringify(demoProfile))
-      onLogin('DOCTOR', demoProfile, demoAuth, isRememberMe)
     }
 
     try {
@@ -155,7 +119,7 @@ export default function UnifiedLogin({ onLogin, onNavigateToRegister }) {
         if (data.role === 'DOCTOR' && data.doctor && data.access_token) {
           const doctor = data.doctor
           const rawName = (doctor.full_name || cleanEmail.split('@')[0])
-            .replace(/^(dr[\._\s-]*|doctor[\._\s-]*)/i, '')
+            .replace(/^(dr[._\s-]*|doctor[._\s-]*)/i, '')
             .trim()
           const formattedName = rawName || 'Physician'
           const doctorProfile = {
@@ -350,7 +314,7 @@ export default function UnifiedLogin({ onLogin, onNavigateToRegister }) {
       {/* ───── LEFT PANEL: Clinical SaaS Brand & Trust ───── */}
       <div className="auth-left-panel">
         <div className="auth-left-container">
-          
+
           <div className="auth-brand-badge">
             <span className="auth-pulse-dot" aria-hidden="true" />
             <span>Clinical Intelligence Platform</span>
@@ -375,20 +339,20 @@ export default function UnifiedLogin({ onLogin, onNavigateToRegister }) {
               Heart Failure Mortality Risk Predictor
             </h1>
             <p className="auth-hero-desc" style={{ marginTop: '0.75rem' }}>
-              Advanced predictive cardiology utilizing dual-engine Artificial Neural Network (ANN) and Logistic Regression architectures to calculate stratified in-hospital mortality risk from 11 verified clinical biomarkers.
+              Clinical decision-support workspace powered by a calibrated Logistic Regression model estimating mortality probability from 11 baseline clinical parameters.
             </p>
           </div>
 
           <div className="auth-features-list">
             <div className="auth-feature-item">
-              <div className="auth-feature-icon-wrapper" style={{ background: 'rgba(14, 165, 233, 0.15)', color: '#38BDF8' }}>
+              <div className="auth-feature-icon-wrapper" style={{ background: 'rgba(0, 240, 255, 0.12)', color: '#00F0FF', border: '1px solid rgba(0, 240, 255, 0.2)' }}>
                 <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
                 </svg>
               </div>
               <div className="auth-feature-item-content">
-                <h3>Dual Machine Learning Architecture</h3>
-                <p>Stratified 10-fold cross-validated PyTorch deep ANN (75.68% AUROC) & calibrated Logistic Regression (77.17% AUROC).</p>
+                <h3>Calibrated Logistic Regression Pipeline</h3>
+                <p>Stratified 10-fold cross-validated production model using 11 admission biomarkers with 0.50 decision threshold.</p>
               </div>
             </div>
 
@@ -433,403 +397,412 @@ export default function UnifiedLogin({ onLogin, onNavigateToRegister }) {
       {/* ───── RIGHT PANEL: Authentication Form ───── */}
       <div className="auth-right-panel">
         <div className="auth-form-card">
-          
-          {forgotStage === 'none' ? (
-            <>
-              <div className="auth-card-header">
-                <span className="auth-card-kicker">Secure Clinical Access</span>
-                <h2 className="auth-card-title">Sign In</h2>
-                <p className="auth-card-subtitle">Authenticate with your credentialed institutional email and password.</p>
-              </div>
-
-              {serverError && (
-                <div className="auth-alert-error" role="alert">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}>
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
-                  </svg>
-                  <span>{serverError}</span>
-                </div>
-              )}
-
-              {forgotSuccess && (
-                <div className="auth-alert-success" role="status">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}>
-                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                    <polyline points="22 4 12 14.01 9 11.01" />
-                  </svg>
-                  <span>{forgotSuccess}</span>
-                </div>
-              )}
-
-              <form onSubmit={submitLogin} noValidate className="auth-form">
-                
-                {/* Email Field */}
-                <div className="auth-field-group">
-                  <label className="auth-field-label" htmlFor="unified-email">
-                    Institutional Email Address <span className="auth-required-star">*</span>
-                  </label>
-                  <div className="auth-input-container">
-                    <span className="auth-input-icon" aria-hidden="true">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="2" y="4" width="20" height="16" rx="2" />
-                        <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-                      </svg>
-                    </span>
-                    <input
-                      id="unified-email"
-                      type="email"
-                      autoComplete="email"
-                      className="auth-input has-left-icon"
-                      placeholder="name@hospital.org"
-                      value={email}
-                      onChange={(event) => setEmail(event.target.value)}
-                      disabled={isSubmitting}
-                      required
-                    />
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={forgotStage}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
+            >
+              {forgotStage === 'none' ? (
+                <>
+                  <div className="auth-card-header">
+                    <span className="auth-card-kicker">Secure Clinical Access</span>
+                    <h2 className="auth-card-title">Sign In</h2>
+                    <p className="auth-card-subtitle">Authenticate with your credentialed institutional email and password.</p>
                   </div>
-                </div>
 
-                {/* Password Field */}
-                <div className="auth-field-group">
-                  <div className="auth-label-row">
-                    <label className="auth-field-label" htmlFor="unified-password">
-                      Password <span className="auth-required-star">*</span>
-                    </label>
-                    <button
-                      type="button"
-                      className="auth-inline-link"
-                      onClick={startRecovery}
-                    >
-                      Forgot password?
-                    </button>
-                  </div>
-                  <div className="auth-input-container">
-                    <span className="auth-input-icon" aria-hidden="true">
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                        <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                  {serverError && (
+                    <div className="auth-alert-error" role="alert">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}>
+                        <circle cx="12" cy="12" r="10" />
+                        <line x1="12" y1="8" x2="12" y2="12" />
+                        <line x1="12" y1="16" x2="12.01" y2="16" />
                       </svg>
-                    </span>
-                    <input
-                      id="unified-password"
-                      type={showPassword ? 'text' : 'password'}
-                      autoComplete="current-password"
-                      className="auth-input has-left-icon has-right-toggle"
-                      placeholder="Enter your clinical password"
-                      value={password}
-                      onChange={(event) => setPassword(event.target.value)}
-                      disabled={isSubmitting}
-                      required
-                    />
-                    <button
-                      type="button"
-                      className="auth-toggle-pwd-btn"
-                      onClick={() => setShowPassword((value) => !value)}
-                      aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      title={showPassword ? 'Hide password' : 'Show password'}
-                    >
-                      {showPassword ? (
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
-                          <line x1="1" y1="1" x2="23" y2="23" />
-                        </svg>
+                      <span>{serverError}</span>
+                    </div>
+                  )}
+
+                  {forgotSuccess && (
+                    <div className="auth-alert-success" role="status">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}>
+                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                        <polyline points="22 4 12 14.01 9 11.01" />
+                      </svg>
+                      <span>{forgotSuccess}</span>
+                    </div>
+                  )}
+
+                  <form onSubmit={submitLogin} noValidate className="auth-form">
+
+                    {/* Email Field */}
+                    <div className="auth-field-group">
+                      <label className="auth-field-label" htmlFor="unified-email">
+                        Institutional Email Address <span className="auth-required-star">*</span>
+                      </label>
+                      <div className="auth-input-container">
+                        <span className="auth-input-icon" aria-hidden="true">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <rect x="2" y="4" width="20" height="16" rx="2" />
+                            <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+                          </svg>
+                        </span>
+                        <input
+                          id="unified-email"
+                          type="email"
+                          autoComplete="email"
+                          className="auth-input has-left-icon"
+                          placeholder="name@hospital.org"
+                          value={email}
+                          onChange={(event) => setEmail(event.target.value)}
+                          disabled={isSubmitting}
+                          required
+                        />
+                      </div>
+                    </div>
+
+                    {/* Password Field */}
+                    <div className="auth-field-group">
+                      <div className="auth-label-row">
+                        <label className="auth-field-label" htmlFor="unified-password">
+                          Password <span className="auth-required-star">*</span>
+                        </label>
+                        <button
+                          type="button"
+                          className="auth-inline-link"
+                          onClick={startRecovery}
+                        >
+                          Forgot password?
+                        </button>
+                      </div>
+                      <div className="auth-input-container">
+                        <span className="auth-input-icon" aria-hidden="true">
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                            <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                          </svg>
+                        </span>
+                        <input
+                          id="unified-password"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete="current-password"
+                          className="auth-input has-left-icon has-right-toggle"
+                          placeholder="Enter your clinical password"
+                          value={password}
+                          onChange={(event) => setPassword(event.target.value)}
+                          disabled={isSubmitting}
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="auth-toggle-pwd-btn"
+                          onClick={() => setShowPassword((value) => !value)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          title={showPassword ? 'Hide password' : 'Show password'}
+                        >
+                          {showPassword ? (
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                              <line x1="1" y1="1" x2="23" y2="23" />
+                            </svg>
+                          ) : (
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                              <circle cx="12" cy="12" r="3" />
+                            </svg>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Remember Me Checkbox */}
+                    <div className="auth-checkbox-row">
+                      <label className="auth-checkbox-label" htmlFor="remember-me">
+                        <input
+                          id="remember-me"
+                          type="checkbox"
+                          checked={rememberMe}
+                          onChange={(event) => setRememberMe(event.target.checked)}
+                          disabled={isSubmitting}
+                          className="auth-checkbox-input"
+                        />
+                        <span className="auth-checkbox-box" aria-hidden="true">
+                          <svg className="auth-checkbox-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        </span>
+                        <span>Remember this device for 30 days</span>
+                      </label>
+                    </div>
+
+                    {/* Submit Sign In Button */}
+                    <button type="submit" className="auth-btn-primary" disabled={isSubmitting}>
+                      {isSubmitting ? (
+                        <>
+                          <span className="auth-spinner" aria-hidden="true" />
+                          <span>Authenticating Credentials&hellip;</span>
+                        </>
                       ) : (
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-                          <circle cx="12" cy="12" r="3" />
-                        </svg>
+                        <>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                            <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+                            <polyline points="10 17 15 12 10 7" />
+                            <line x1="15" y1="12" x2="3" y2="12" />
+                          </svg>
+                          <span>Sign In to Clinical Portal</span>
+                        </>
                       )}
                     </button>
-                  </div>
-                </div>
 
-                {/* Remember Me Checkbox */}
-                <div className="auth-checkbox-row">
-                  <label className="auth-checkbox-label" htmlFor="remember-me">
-                    <input
-                      id="remember-me"
-                      type="checkbox"
-                      checked={rememberMe}
-                      onChange={(event) => setRememberMe(event.target.checked)}
+                    <div className="auth-divider">
+                      <span>or instant evaluation access</span>
+                    </div>
+
+                    {/* Quick Demo Access Button */}
+                    <button
+                      type="button"
+                      className="auth-btn-demo"
+                      onClick={handleQuickDemo}
                       disabled={isSubmitting}
-                      className="auth-checkbox-input"
-                    />
-                    <span className="auth-checkbox-box" aria-hidden="true">
-                      <svg className="auth-checkbox-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.5" strokeLinecap="round" strokeLinejoin="round">
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                    </span>
-                    <span>Remember this device for 30 days</span>
-                  </label>
-                </div>
+                    >
+                      {isSubmitting && email === 'dr.carter@hospital.org' ? (
+                        <>
+                          <span className="auth-spinner" aria-hidden="true" />
+                          <span>Loading Attending Cardiologist Profile&hellip;</span>
+                        </>
+                      ) : (
+                        <>
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <polygon points="5 3 19 12 5 21 5 3" />
+                          </svg>
+                          <span>Quick Demo Access (Dr. Julian Carter, MD)</span>
+                        </>
+                      )}
+                    </button>
 
-                {/* Submit Sign In Button */}
-                <button type="submit" className="auth-btn-primary" disabled={isSubmitting}>
-                  {isSubmitting ? (
-                    <>
-                      <span className="auth-spinner" aria-hidden="true" />
-                      <span>Authenticating Credentials&hellip;</span>
-                    </>
-                  ) : (
-                    <>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                        <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-                        <polyline points="10 17 15 12 10 7" />
-                        <line x1="15" y1="12" x2="3" y2="12" />
+                    {/* Link to Registration */}
+                    {onNavigateToRegister && (
+                      <div style={{ textAlign: 'center', marginTop: '0.5rem', fontSize: '0.86rem', color: '#94A3B8' }}>
+                        New physician or resident?{' '}
+                        <button
+                          type="button"
+                          className="auth-inline-link"
+                          onClick={onNavigateToRegister}
+                          style={{ fontSize: '0.86rem' }}
+                        >
+                          Register Physician Credentials
+                        </button>
+                      </div>
+                    )}
+                  </form>
+                </>
+              ) : (
+                <>
+                  {/* ───── FORGOT PASSWORD MULTI-STAGE RECOVERY ───── */}
+                  <div className="auth-card-header">
+                    <span className="auth-card-kicker">Account Recovery</span>
+                    <h2 className="auth-card-title">
+                      {forgotStage === 'email' ? 'Reset Password' : forgotStage === 'otp' ? 'Verify Code' : 'Create New Password'}
+                    </h2>
+                    <p className="auth-card-subtitle">
+                      {forgotStage === 'email' && 'Enter your registered email address to receive an authentication OTP code.'}
+                      {forgotStage === 'otp' && `A 6-digit verification code has been dispatched to ${forgotMaskedEmail}.`}
+                      {forgotStage === 'new_password' && 'Enter a secure new password for your clinical account.'}
+                    </p>
+                  </div>
+
+                  {forgotSuccess && (
+                    <div className="auth-alert-success" role="status">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}>
+                        <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+                        <polyline points="22 4 12 14.01 9 11.01" />
                       </svg>
-                      <span>Sign In to Clinical Portal</span>
-                    </>
+                      <span>{forgotSuccess}</span>
+                    </div>
                   )}
-                </button>
 
-                <div className="auth-divider">
-                  <span>or instant evaluation access</span>
-                </div>
-
-                {/* Quick Demo Access Button */}
-                <button
-                  type="button"
-                  className="auth-btn-demo"
-                  onClick={handleQuickDemo}
-                  disabled={isSubmitting}
-                >
-                  {isSubmitting && email === 'dr.carter@hospital.org' ? (
-                    <>
-                      <span className="auth-spinner" aria-hidden="true" />
-                      <span>Loading Attending Cardiologist Profile&hellip;</span>
-                    </>
-                  ) : (
-                    <>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                        <polygon points="5 3 19 12 5 21 5 3" />
+                  {forgotError && (
+                    <div className="auth-alert-error" role="alert">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}>
+                        <circle cx="12" cy="12" r="10" />
+                        <line x1="12" y1="8" x2="12" y2="12" />
+                        <line x1="12" y1="16" x2="12.01" y2="16" />
                       </svg>
-                      <span>Quick Demo Access (Dr. Julian Carter, MD)</span>
-                    </>
+                      <span>{forgotError}</span>
+                    </div>
                   )}
-                </button>
 
-                {/* Link to Registration */}
-                {onNavigateToRegister && (
-                  <div style={{ textAlign: 'center', marginTop: '0.5rem', fontSize: '0.86rem', color: '#94A3B8' }}>
-                    New physician or resident?{' '}
+                  {forgotStage === 'email' && (
+                    <form onSubmit={sendRecoveryCode} className="auth-form">
+                      <div className="auth-field-group">
+                        <label className="auth-field-label" htmlFor="recovery-email">
+                          Institutional Email Address <span className="auth-required-star">*</span>
+                        </label>
+                        <div className="auth-input-container">
+                          <span className="auth-input-icon" aria-hidden="true">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <rect x="2" y="4" width="20" height="16" rx="2" />
+                              <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
+                            </svg>
+                          </span>
+                          <input
+                            id="recovery-email"
+                            type="email"
+                            autoComplete="email"
+                            className="auth-input has-left-icon"
+                            placeholder="name@hospital.org"
+                            value={forgotEmail}
+                            onChange={(event) => setForgotEmail(event.target.value)}
+                            required
+                          />
+                        </div>
+                      </div>
+                      <button className="auth-btn-primary" type="submit" disabled={isForgotSubmitting}>
+                        {isForgotSubmitting ? (
+                          <>
+                            <span className="auth-spinner" aria-hidden="true" />
+                            <span>Sending Recovery Code&hellip;</span>
+                          </>
+                        ) : (
+                          'Send Verification Code'
+                        )}
+                      </button>
+                    </form>
+                  )}
+
+                  {forgotStage === 'otp' && (
+                    <form onSubmit={verifyRecoveryCode} className="auth-form">
+                      <div className="auth-field-group">
+                        <label className="auth-field-label" htmlFor="recovery-otp">
+                          6-Digit Security Code <span className="auth-required-star">*</span>
+                        </label>
+                        <input
+                          id="recovery-otp"
+                          className="auth-input"
+                          inputMode="numeric"
+                          maxLength={6}
+                          placeholder="000000"
+                          style={{ textAlign: 'center', letterSpacing: '0.4em', fontSize: '1.25rem', fontWeight: 700 }}
+                          value={forgotOTP}
+                          onChange={(event) => setForgotOTP(event.target.value.replace(/\D/g, ''))}
+                          required
+                        />
+                      </div>
+                      <button
+                        className="auth-btn-primary"
+                        type="submit"
+                        disabled={isForgotSubmitting || forgotOTP.length !== 6}
+                      >
+                        {isForgotSubmitting ? (
+                          <>
+                            <span className="auth-spinner" aria-hidden="true" />
+                            <span>Verifying Code&hellip;</span>
+                          </>
+                        ) : (
+                          'Verify & Continue'
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        className="auth-inline-link"
+                        style={{ textAlign: 'center', marginTop: '0.25rem' }}
+                        disabled={cooldown > 0 || isForgotSubmitting}
+                        onClick={sendRecoveryCode}
+                      >
+                        {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend Code'}
+                      </button>
+                    </form>
+                  )}
+
+                  {forgotStage === 'new_password' && (
+                    <form onSubmit={resetPassword} className="auth-form">
+                      <div className="auth-field-group">
+                        <label className="auth-field-label" htmlFor="recovery-new-password">
+                          New Password <span className="auth-required-star">*</span>
+                        </label>
+                        <div className="auth-input-container">
+                          <span className="auth-input-icon" aria-hidden="true">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                            </svg>
+                          </span>
+                          <input
+                            id="recovery-new-password"
+                            type={showForgotPassword ? 'text' : 'password'}
+                            className="auth-input has-left-icon has-right-toggle"
+                            placeholder="Minimum 8 characters"
+                            autoComplete="new-password"
+                            minLength={8}
+                            value={forgotNewPassword}
+                            onChange={(event) => setForgotNewPassword(event.target.value)}
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div className="auth-field-group">
+                        <label className="auth-field-label" htmlFor="recovery-confirm-password">
+                          Confirm New Password <span className="auth-required-star">*</span>
+                        </label>
+                        <div className="auth-input-container">
+                          <span className="auth-input-icon" aria-hidden="true">
+                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                              <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                              <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                            </svg>
+                          </span>
+                          <input
+                            id="recovery-confirm-password"
+                            type={showForgotPassword ? 'text' : 'password'}
+                            className="auth-input has-left-icon has-right-toggle"
+                            placeholder="Re-enter new password"
+                            autoComplete="new-password"
+                            minLength={8}
+                            value={forgotConfirmPassword}
+                            onChange={(event) => setForgotConfirmPassword(event.target.value)}
+                            required
+                          />
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                        <button
+                          type="button"
+                          className="auth-inline-link"
+                          onClick={() => setShowForgotPassword((value) => !value)}
+                        >
+                          {showForgotPassword ? 'Hide passwords' : 'Show passwords'}
+                        </button>
+                      </div>
+
+                      <button className="auth-btn-primary" type="submit" disabled={isForgotSubmitting}>
+                        {isForgotSubmitting ? (
+                          <>
+                            <span className="auth-spinner" aria-hidden="true" />
+                            <span>Updating Security Credentials&hellip;</span>
+                          </>
+                        ) : (
+                          'Save New Password'
+                        )}
+                      </button>
+                    </form>
+                  )}
+
+                  <div style={{ textAlign: 'center', marginTop: '1.25rem' }}>
                     <button
                       type="button"
                       className="auth-inline-link"
-                      onClick={onNavigateToRegister}
-                      style={{ fontSize: '0.86rem' }}
+                      onClick={returnToLogin}
                     >
-                      Register Physician Credentials
+                      &larr; Return to Sign In
                     </button>
                   </div>
-                )}
-              </form>
-            </>
-          ) : (
-            <>
-              {/* ───── FORGOT PASSWORD MULTI-STAGE RECOVERY ───── */}
-              <div className="auth-card-header">
-                <span className="auth-card-kicker">Account Recovery</span>
-                <h2 className="auth-card-title">
-                  {forgotStage === 'email' ? 'Reset Password' : forgotStage === 'otp' ? 'Verify Code' : 'Create New Password'}
-                </h2>
-                <p className="auth-card-subtitle">
-                  {forgotStage === 'email' && 'Enter your registered email address to receive an authentication OTP code.'}
-                  {forgotStage === 'otp' && `A 6-digit verification code has been dispatched to ${forgotMaskedEmail}.`}
-                  {forgotStage === 'new_password' && 'Enter a secure new password for your clinical account.'}
-                </p>
-              </div>
-
-              {forgotSuccess && (
-                <div className="auth-alert-success" role="status">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}>
-                    <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
-                    <polyline points="22 4 12 14.01 9 11.01" />
-                  </svg>
-                  <span>{forgotSuccess}</span>
-                </div>
+                </>
               )}
-
-              {forgotError && (
-                <div className="auth-alert-error" role="alert">
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" style={{ flexShrink: 0 }}>
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
-                  </svg>
-                  <span>{forgotError}</span>
-                </div>
-              )}
-
-              {forgotStage === 'email' && (
-                <form onSubmit={sendRecoveryCode} className="auth-form">
-                  <div className="auth-field-group">
-                    <label className="auth-field-label" htmlFor="recovery-email">
-                      Institutional Email Address <span className="auth-required-star">*</span>
-                    </label>
-                    <div className="auth-input-container">
-                      <span className="auth-input-icon" aria-hidden="true">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <rect x="2" y="4" width="20" height="16" rx="2" />
-                          <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7" />
-                        </svg>
-                      </span>
-                      <input
-                        id="recovery-email"
-                        type="email"
-                        autoComplete="email"
-                        className="auth-input has-left-icon"
-                        placeholder="name@hospital.org"
-                        value={forgotEmail}
-                        onChange={(event) => setForgotEmail(event.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
-                  <button className="auth-btn-primary" type="submit" disabled={isForgotSubmitting}>
-                    {isForgotSubmitting ? (
-                      <>
-                        <span className="auth-spinner" aria-hidden="true" />
-                        <span>Sending Recovery Code&hellip;</span>
-                      </>
-                    ) : (
-                      'Send Verification Code'
-                    )}
-                  </button>
-                </form>
-              )}
-
-              {forgotStage === 'otp' && (
-                <form onSubmit={verifyRecoveryCode} className="auth-form">
-                  <div className="auth-field-group">
-                    <label className="auth-field-label" htmlFor="recovery-otp">
-                      6-Digit Security Code <span className="auth-required-star">*</span>
-                    </label>
-                    <input
-                      id="recovery-otp"
-                      className="auth-input"
-                      inputMode="numeric"
-                      maxLength={6}
-                      placeholder="000000"
-                      style={{ textAlign: 'center', letterSpacing: '0.4em', fontSize: '1.25rem', fontWeight: 700 }}
-                      value={forgotOTP}
-                      onChange={(event) => setForgotOTP(event.target.value.replace(/\D/g, ''))}
-                      required
-                    />
-                  </div>
-                  <button
-                    className="auth-btn-primary"
-                    type="submit"
-                    disabled={isForgotSubmitting || forgotOTP.length !== 6}
-                  >
-                    {isForgotSubmitting ? (
-                      <>
-                        <span className="auth-spinner" aria-hidden="true" />
-                        <span>Verifying Code&hellip;</span>
-                      </>
-                    ) : (
-                      'Verify & Continue'
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    className="auth-inline-link"
-                    style={{ textAlign: 'center', marginTop: '0.25rem' }}
-                    disabled={cooldown > 0 || isForgotSubmitting}
-                    onClick={sendRecoveryCode}
-                  >
-                    {cooldown > 0 ? `Resend code in ${cooldown}s` : 'Resend Code'}
-                  </button>
-                </form>
-              )}
-
-              {forgotStage === 'new_password' && (
-                <form onSubmit={resetPassword} className="auth-form">
-                  <div className="auth-field-group">
-                    <label className="auth-field-label" htmlFor="recovery-new-password">
-                      New Password <span className="auth-required-star">*</span>
-                    </label>
-                    <div className="auth-input-container">
-                      <span className="auth-input-icon" aria-hidden="true">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                        </svg>
-                      </span>
-                      <input
-                        id="recovery-new-password"
-                        type={showForgotPassword ? 'text' : 'password'}
-                        className="auth-input has-left-icon has-right-toggle"
-                        placeholder="Minimum 8 characters"
-                        autoComplete="new-password"
-                        minLength={8}
-                        value={forgotNewPassword}
-                        onChange={(event) => setForgotNewPassword(event.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div className="auth-field-group">
-                    <label className="auth-field-label" htmlFor="recovery-confirm-password">
-                      Confirm New Password <span className="auth-required-star">*</span>
-                    </label>
-                    <div className="auth-input-container">
-                      <span className="auth-input-icon" aria-hidden="true">
-                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
-                          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
-                        </svg>
-                      </span>
-                      <input
-                        id="recovery-confirm-password"
-                        type={showForgotPassword ? 'text' : 'password'}
-                        className="auth-input has-left-icon has-right-toggle"
-                        placeholder="Re-enter new password"
-                        autoComplete="new-password"
-                        minLength={8}
-                        value={forgotConfirmPassword}
-                        onChange={(event) => setForgotConfirmPassword(event.target.value)}
-                        required
-                      />
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-                    <button
-                      type="button"
-                      className="auth-inline-link"
-                      onClick={() => setShowForgotPassword((value) => !value)}
-                    >
-                      {showForgotPassword ? 'Hide passwords' : 'Show passwords'}
-                    </button>
-                  </div>
-
-                  <button className="auth-btn-primary" type="submit" disabled={isForgotSubmitting}>
-                    {isForgotSubmitting ? (
-                      <>
-                        <span className="auth-spinner" aria-hidden="true" />
-                        <span>Updating Security Credentials&hellip;</span>
-                      </>
-                    ) : (
-                      'Save New Password'
-                    )}
-                  </button>
-                </form>
-              )}
-
-              <div style={{ textAlign: 'center', marginTop: '1.25rem' }}>
-                <button
-                  type="button"
-                  className="auth-inline-link"
-                  onClick={returnToLogin}
-                >
-                  &larr; Return to Sign In
-                </button>
-              </div>
-            </>
-          )}
+            </motion.div>
+          </AnimatePresence>
 
           <div className="auth-card-footer">
             <p style={{ margin: 0 }}>

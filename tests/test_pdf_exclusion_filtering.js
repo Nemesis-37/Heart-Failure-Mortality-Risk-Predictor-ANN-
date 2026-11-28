@@ -15,13 +15,14 @@ const PROJECT_ROOT = path.resolve(__dirname, '..');
 const jsxPath = path.join(PROJECT_ROOT, 'frontend', 'src', 'pages', 'HeartHealthCounsellingPage.jsx');
 const jsx = fs.readFileSync(jsxPath, 'utf8');
 
-const match = jsx.match(/const categories = (\[[\s\S]*?\n  \])\n\n  const activeData/);
+const match = jsx.match(/const COUNSELLING_CATEGORIES = (\[[\s\S]*?\n\])\n\nexport default/);
 if (!match) {
-  console.error('Failed to parse categories array from HeartHealthCounsellingPage.jsx');
+  console.error('Failed to parse COUNSELLING_CATEGORIES array from HeartHealthCounsellingPage.jsx');
   process.exit(1);
 }
 
-const categories = eval(match[1]);
+const sanitizedArraySource = match[1].replace(/\bicon:\s*[A-Za-z_][A-Za-z0-9_]*,/g, 'icon: null,');
+const categories = eval(sanitizedArraySource);
 console.log('Testing PDF Filtering & Customization Logic:');
 
 // Polyfill browser globals

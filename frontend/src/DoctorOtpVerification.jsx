@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'motion/react'
+import { Terminal } from 'lucide-react'
 import { getAuthCandidateUrls } from './apiConfig.js'
 import { safeParseResponse, parseApiError } from './utils/apiErrorHelper.js'
 import OtpWaitingVisualizer from './components/OtpWaitingVisualizer.jsx'
@@ -11,12 +13,14 @@ export default function DoctorOtpVerification({
   onNavigateToLogin,
 }) {
   // Retrieve email from props or sessionStorage fallback
-  const [email, setEmail] = useState(() => {
+  const [email] = useState(() => {
     if (initialEmail && initialEmail.trim()) return initialEmail.trim()
     try {
       const stored = sessionStorage.getItem('cardiopredict_pending_otp_email')
       if (stored) return stored.trim()
-    } catch (_) {}
+    } catch {
+      // Storage unavailable
+    }
     return ''
   })
 
@@ -25,8 +29,8 @@ export default function DoctorOtpVerification({
   const [isResending, setIsResending] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
-  const [countdown, setCountdown] = useState(() => (Boolean(import.meta.env?.DEV) ? 5 : 60))
-  const [canResend, setCanResend] = useState(false)
+  const [countdown, setCountdown] = useState(() => (import.meta.env?.DEV ? 5 : 60))
+  const canResend = countdown <= 0
   const [isVerified, setIsVerified] = useState(false)
   const [devOtpCode, setDevOtpCode] = useState(() => {
     return (
@@ -34,21 +38,20 @@ export default function DoctorOtpVerification({
       (() => {
         try {
           return sessionStorage.getItem('cardiopredict_dev_otp_code') || ''
-        } catch (_) {
+        } catch {
           return ''
         }
       })()
     )
   })
 
-  const inputRefs = [
-    useRef(null),
-    useRef(null),
-    useRef(null),
-    useRef(null),
-    useRef(null),
-    useRef(null),
-  ]
+  const r0 = useRef(null)
+  const r1 = useRef(null)
+  const r2 = useRef(null)
+  const r3 = useRef(null)
+  const r4 = useRef(null)
+  const r5 = useRef(null)
+  const inputRefs = useMemo(() => [r0, r1, r2, r3, r4, r5], [])
 
   // Permanently force dark mode on OTP Verification page
   useEffect(() => {
@@ -74,24 +77,22 @@ export default function DoctorOtpVerification({
     if (email) {
       try {
         sessionStorage.setItem('cardiopredict_pending_otp_email', email)
-      } catch (_) {}
+      } catch {
+        // Storage unavailable
+      }
     }
   }, [email])
 
   // Automatically focus first input on mount
   useEffect(() => {
     inputRefs[0].current?.focus()
-  }, [])
+  }, [inputRefs])
 
   // Cooldown countdown timer
   useEffect(() => {
-    if (countdown > 0) {
-      setCanResend(false)
-      const timer = setTimeout(() => setCountdown((c) => c - 1), 1000)
-      return () => clearTimeout(timer)
-    } else {
-      setCanResend(true)
-    }
+    if (countdown <= 0) return undefined
+    const timer = setTimeout(() => setCountdown((c) => c - 1), 1000)
+    return () => clearTimeout(timer)
   }, [countdown])
 
   // Mask destination email (e.g. debashish.g333@gmail.com -> d***3@gmail.com)
@@ -288,14 +289,15 @@ export default function DoctorOtpVerification({
       }
 
       setCountdown(successfulData.cooldown_seconds || 60)
-      setCanResend(false)
       setDigits(['', '', '', '', '', ''])
       inputRefs[0].current?.focus()
       if (successfulData.dev_otp_code) {
         setDevOtpCode(successfulData.dev_otp_code)
         try {
           sessionStorage.setItem('cardiopredict_dev_otp_code', successfulData.dev_otp_code)
-        } catch (_) {}
+        } catch {
+          // Storage unavailable
+        }
         setErrorMessage('')
         setSuccessMessage('A new verification code has been generated.')
       } else if (successfulData.delivery_status === 'SENT') {
@@ -390,6 +392,14 @@ export default function DoctorOtpVerification({
       {/* ───── RIGHT PANEL: OTP Verification Form ───── */}
       <div className="auth-right-panel">
         <div className="auth-form-card register-wide" style={{ maxWidth: '520px' }}>
+          <AnimatePresence mode="wait" initial={false}>
+            <motion.div
+              key={isVerified ? 'verified' : 'otp'}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+            >
           {isVerified ? (
             /* Verified Success State */
             <div style={{ textAlign: 'center', padding: '1rem 0' }}>
@@ -516,8 +526,9 @@ export default function DoctorOtpVerification({
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.4rem' }}>
-                    <span style={{ fontSize: '0.72rem', fontWeight: 700, color: '#38BDF8', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
-                      🧪 Development Sandbox Active
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '0.72rem', fontWeight: 700, color: '#00F0FF', letterSpacing: '0.08em', textTransform: 'uppercase' }}>
+                      <Terminal size={13} aria-hidden="true" />
+                      <span>Development Sandbox Active</span>
                     </span>
                     <span style={{ fontSize: '0.65rem', color: '#94A3B8' }}>Local Mode</span>
                   </div>
@@ -674,6 +685,8 @@ export default function DoctorOtpVerification({
               </div>
             </form>
           )}
+            </motion.div>
+          </AnimatePresence>
         </div>
       </div>
     </div>

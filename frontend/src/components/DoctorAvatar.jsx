@@ -1,59 +1,68 @@
-import React, { useState, useEffect } from 'react'
+import React, { useMemo, useState } from 'react'
 import { apiUrl } from '../apiConfig.js'
 
 /**
  * DoctorAvatar Component
- * 
+ *
  * Secure, resilient avatar rendering for physician profile images.
- * Features:
- * - Checks prop photo, localStorage base64 data, and backend URLs.
- * - Graceful fallback hierarchy: Server URL -> Local Base64 Cache -> Clean Initials.
- * - Zero direct DOM manipulation to maintain strict React virtual DOM integrity.
+ * - Checks prop photo, localStorage base64 cache, and backend URLs.
+ * - Graceful fallback hierarchy: Server URL -> Local Base64 Cache -> Initials.
+ *
+ * @param {{
+ *   photoUrl?: string | null,
+ *   initials?: string,
+ *   alt?: string,
+ *   className?: string,
+ *   style?: import('react').CSSProperties,
+ *   email?: string | null,
+ * }} props
  */
 export default function DoctorAvatar({
-  photoUrl,
+  photoUrl = null,
   initials = 'DR',
   alt = 'Physician',
   className = '',
   style = {},
   email = null,
 }) {
-  const [hasError, setHasError] = useState(false)
-  const [currentSrc, setCurrentSrc] = useState(null)
+  const [failedSrc, setFailedSrc] = useState(null)
+  const [fallbackSrc, setFallbackSrc] = useState(null)
 
-  useEffect(() => {
-    setHasError(false)
-
-    // Resolve most immediate valid photo candidate
+  const primarySrc = useMemo(() => {
     const candidate =
       photoUrl ||
-      localStorage.getItem('cardiopredict_doctor_profile_photo') ||
-      localStorage.getItem('cardiopredict_doctor_profile_photo_base64') ||
-      (email ? localStorage.getItem(`cardiopredict_photo_${email}`) : null)
+      (typeof localStorage !== 'undefined'
+        ? localStorage.getItem('cardiopredict_doctor_profile_photo') ||
+          localStorage.getItem('cardiopredict_doctor_profile_photo_base64') ||
+          (email ? localStorage.getItem(`cardiopredict_photo_${email}`) : null)
+        : null)
 
-    if (candidate) {
-      if (candidate.startsWith('data:') || candidate.startsWith('blob:') || candidate.startsWith('http')) {
-        setCurrentSrc(candidate)
-      } else {
-        setCurrentSrc(apiUrl(candidate))
-      }
-    } else {
-      setCurrentSrc(null)
+    if (!candidate) return null
+    if (
+      candidate.startsWith('data:') ||
+      candidate.startsWith('blob:') ||
+      candidate.startsWith('http')
+    ) {
+      return candidate
     }
+    return apiUrl(candidate)
   }, [photoUrl, email])
 
+  const currentSrc = fallbackSrc && fallbackSrc.primary === primarySrc ? fallbackSrc.src : primarySrc
+  const hasError = Boolean(currentSrc && failedSrc === currentSrc)
+
   const handleImgError = () => {
-    // Attempt fallback to cached Base64 data if available
     const base64Fallback =
-      localStorage.getItem('cardiopredict_doctor_profile_photo_base64') ||
-      (email ? localStorage.getItem(`cardiopredict_photo_base64_${email}`) : null)
+      typeof localStorage !== 'undefined'
+        ? localStorage.getItem('cardiopredict_doctor_profile_photo_base64') ||
+          (email ? localStorage.getItem(`cardiopredict_photo_base64_${email}`) : null)
+        : null
 
     if (base64Fallback && base64Fallback.startsWith('data:') && currentSrc !== base64Fallback) {
-      setCurrentSrc(base64Fallback)
+      setFallbackSrc({ primary: primarySrc, src: base64Fallback })
       return
     }
-
-    setHasError(true)
+    if (currentSrc) setFailedSrc(currentSrc)
   }
 
   if (currentSrc && !hasError) {

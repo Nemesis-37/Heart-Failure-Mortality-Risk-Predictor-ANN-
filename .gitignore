@@ -43,8 +43,13 @@ Thumbs.db
 *.db-shm
 *.db-wal
 
-# Uploaded medical credential documents
+# Uploaded medical credential documents & profile photos
+storage/
 storage/medical_documents/
+storage/profile_photos/
+
+# Generated test artifacts
+tests/generated_*.pdf
 
 # Local backup directory
 backup_pre_cleanup/

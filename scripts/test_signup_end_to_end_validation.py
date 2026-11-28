@@ -173,10 +173,27 @@ def run_tests():
 
         # TEST 9: Admin Workflow & Approval
         print("\n--- Phase 8: Admin Queue & Doctor Credential Approval ---")
+        import uuid as _uuid
+        signup_admin_id = str(_uuid.uuid4())
+        signup_admin_email = f"signup-admin-{signup_admin_id[:8]}@example.org"
+        signup_admin_pw = f"SignupAdmin@{signup_admin_id[:8]}!"
+        db.add(
+            Administrator(
+                admin_id=signup_admin_id,
+                username=signup_admin_email,
+                email=signup_admin_email,
+                password_hash=hash_password(signup_admin_pw),
+                full_name="Signup Test Administrator",
+                role="Super Administrator",
+                is_active=True,
+            )
+        )
+        db.commit()
+
         # 9a: Login as Administrator
         admin_login_resp = client.post("/auth/login", json={
-            "email": "debashish.g333@gmail.com",
-            "password": "admin_debashish123",
+            "email": signup_admin_email,
+            "password": signup_admin_pw,
         })
         check("Admin login returns 200 OK", admin_login_resp.status_code == 200, f"Status: {admin_login_resp.status_code}")
         admin_token = admin_login_resp.json().get("access_token")
@@ -229,6 +246,7 @@ def run_tests():
             for cd in cleanup_docs:
                 db.query(EmailOTP).filter(EmailOTP.doctor_id == cd.doctor_id).delete()
                 db.delete(cd)
+            db.query(Administrator).filter(Administrator.email.like("signup-admin-%@example.org")).delete(synchronize_session=False)
             db.commit()
         except Exception as _clean_err:
             print(f"Warning: Cleanup notice: {_clean_err}")

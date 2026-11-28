@@ -33,7 +33,7 @@ export async function safeParseResponse(res) {
     } catch {
       return { detail: text }
     }
-  } catch (err) {
+  } catch {
     return null
   }
 }

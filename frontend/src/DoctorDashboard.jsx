@@ -1,10 +1,25 @@
-import React, { useState } from 'react'
-import { saveAssessment, savePrediction } from './services/assessmentStore.js'
+import React, { useRef, useState, lazy, Suspense } from 'react'
+import { motion } from 'motion/react'
+import { AlertTriangle, RotateCcw, ShieldCheck, Sparkles } from 'lucide-react'
+import { persistPredictionAssessment } from './services/assessmentStore.js'
 import ThemeToggle from './components/ThemeToggle.jsx'
-import DoctorProfilePhotoModal from './components/DoctorProfilePhotoModal.jsx'
 import DoctorAvatar from './components/DoctorAvatar.jsx'
 import { getPredictionCandidateUrls, refreshAccessToken } from './apiConfig.js'
 import { safeParseResponse, parseApiError, extractFieldErrors } from './utils/apiErrorHelper.js'
+import { getDoctorCacheScope, invalidateSwrResource } from './utils/swrCache.js'
+import { countValidatedBiomarkers, evaluateReferenceRange } from './utils/biomarkerMetadata.js'
+import {
+  AssessmentStickyFooter,
+  BiomarkerInput,
+  ConfirmDialog,
+  ErrorState,
+  LoadingState,
+  SecondaryButton,
+  SegmentedClinicalToggle,
+  StatusBadge,
+} from './components/ui/index.js'
+
+const DoctorProfilePhotoModal = lazy(() => import('./components/DoctorProfilePhotoModal.jsx'))
 
 const BLANK_FORM_STATE = {
   age: '',
@@ -20,21 +35,102 @@ const BLANK_FORM_STATE = {
   smoking: null,
 }
 
-const EXAMPLE_INPUT_PROFILE = {
-  patientRef: 'PT-2026-042',
-  formData: {
-    age: '68',
-    anaemia: 1,
-    creatinine_phosphokinase: '582',
-    diabetes: 0,
-    ejection_fraction: '30',
-    high_blood_pressure: 1,
-    platelets: '245000',
-    serum_creatinine: '1.9',
-    serum_sodium: '132',
-    sex: 1,
-    smoking: 0,
+const SAMPLE_PROFILES = {
+  moderate: {
+    patientRef: 'PT-2026-042',
+    formData: {
+      age: '68',
+      anaemia: 1,
+      creatinine_phosphokinase: '582',
+      diabetes: 0,
+      ejection_fraction: '30',
+      high_blood_pressure: 1,
+      platelets: '245000',
+      serum_creatinine: '1.9',
+      serum_sodium: '132',
+      sex: 1,
+      smoking: 0,
+    },
   },
+  low: {
+    patientRef: 'PT-2026-LOW-01',
+    formData: {
+      age: '48',
+      anaemia: 0,
+      creatinine_phosphokinase: '150',
+      diabetes: 0,
+      ejection_fraction: '55',
+      high_blood_pressure: 0,
+      platelets: '270000',
+      serum_creatinine: '0.9',
+      serum_sodium: '140',
+      sex: 0,
+      smoking: 0,
+    },
+  },
+  high: {
+    patientRef: 'PT-2026-HIGH-02',
+    formData: {
+      age: '78',
+      anaemia: 1,
+      creatinine_phosphokinase: '780',
+      diabetes: 1,
+      ejection_fraction: '20',
+      high_blood_pressure: 1,
+      platelets: '190000',
+      serum_creatinine: '2.7',
+      serum_sodium: '129',
+      sex: 1,
+      smoking: 1,
+    },
+  },
+}
+
+const NUMERIC_RULES = {
+  age: [1, 120, 'Enter a valid age between 1 and 120 years.'],
+  ejection_fraction: [1, 100, 'Enter ejection fraction between 1% and 100%.'],
+  serum_creatinine: [0.1, 25, 'Enter serum creatinine between 0.1 and 25 mg/dL.'],
+  serum_sodium: [50, 200, 'Enter serum sodium between 50 and 200 mEq/L.'],
+  platelets: [1, 1500000, 'Enter a valid platelet count (1–1,500,000 cells/µL).'],
+  creatinine_phosphokinase: [1, 10000, 'Enter a valid CPK concentration (1–10,000 mcg/L).'],
+}
+
+const BINARY_RULES = {
+  sex: 'Please select biological sex.',
+  anaemia: 'Please select anaemia status.',
+  diabetes: 'Please select diabetes status.',
+  high_blood_pressure: 'Please select high blood pressure status.',
+  smoking: 'Please select smoking history status.',
+}
+
+const FIELD_DOM_IDS = {
+  patientRef: 'param-patient-ref',
+  age: 'param-age',
+  ejection_fraction: 'param-ef',
+  serum_creatinine: 'param-creatinine',
+  serum_sodium: 'param-sodium',
+  platelets: 'param-platelets',
+  creatinine_phosphokinase: 'param-cpk',
+}
+
+function validateSingleField(field, rawValue) {
+  if (field === 'patientRef') {
+    const trimmed = String(rawValue ?? '').trim()
+    return trimmed ? null : 'Patient Reference ID is required (e.g. PT-2026-001).'
+  }
+  if (NUMERIC_RULES[field]) {
+    const [min, max, message] = NUMERIC_RULES[field]
+    const rawStr = String(rawValue ?? '').trim()
+    const parsed = Number(rawStr)
+    if (rawStr === '' || !Number.isFinite(parsed) || parsed < min || parsed > max) {
+      return message
+    }
+    return null
+  }
+  if (BINARY_RULES[field]) {
+    return rawValue === 0 || rawValue === 1 ? null : BINARY_RULES[field]
+  }
+  return null
 }
 
 function buildInitialState(initialRecord, initialDraft) {
@@ -100,11 +196,14 @@ export default function DoctorDashboard({
   const [loading, setLoading] = useState(false)
   const [apiError, setApiError] = useState(null)
   const [showPhotoModal, setShowPhotoModal] = useState(false)
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false)
+
+  // Synchronous ref prevents rapid double-click / double-Enter duplicate POST /predict calls
+  const submittingRef = useRef(false)
 
   const cleanDoctorName = (doctorUser?.name || 'Doctor')
     .replace(/^Dr\.\s*Dr\.\s*/i, 'Dr. ')
     .replace(/^Dr\.\s*Dr\b/i, 'Dr. ')
-
   const cleanRole = doctorUser?.role || 'Attending Physician'
 
   const avatarInitials =
@@ -119,65 +218,71 @@ export default function DoctorDashboard({
       .toUpperCase() ||
     'DR'
 
+  const handleFieldBlur = (field, rawValue) => {
+    const err = validateSingleField(field, rawValue)
+    setFieldErrors((prev) => {
+      if (!err) {
+        if (!prev[field]) return prev
+        const next = { ...prev }
+        delete next[field]
+        return next
+      }
+      return { ...prev, [field]: err }
+    })
+  }
+
   const handleInputChange = (field, value) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
     setFieldErrors((prev) => {
       if (!prev[field]) return prev
-      const next = { ...prev }
-      delete next[field]
-      return next
+      const err = validateSingleField(field, value)
+      if (!err) {
+        const next = { ...prev }
+        delete next[field]
+        return next
+      }
+      return { ...prev, [field]: err }
     })
   }
 
   const validate = () => {
     const errors = {}
 
-    if (!patientRef || !patientRef.trim()) {
-      errors.patientRef = 'Patient Reference ID is required (e.g. PT-2026-001).'
-    }
+    const refErr = validateSingleField('patientRef', patientRef)
+    if (refErr) errors.patientRef = refErr
 
-    const numericRules = [
-      ['age', 1, 120, 'Enter a valid age between 1 and 120 years.'],
-      ['ejection_fraction', 1, 100, 'Enter ejection fraction between 1% and 100%.'],
-      ['serum_creatinine', 0.1, 25, 'Enter serum creatinine between 0.1 and 25 mg/dL.'],
-      ['serum_sodium', 50, 200, 'Enter serum sodium between 50 and 200 mEq/L.'],
-      ['platelets', 1, 1500000, 'Enter a valid platelet count (1–1,500,000 cells/µL).'],
-      ['creatinine_phosphokinase', 1, 10000, 'Enter a valid CPK concentration (1–10,000 mcg/L).'],
-    ]
-
-    numericRules.forEach(([field, min, max, message]) => {
-      const rawVal = String(formData[field] ?? '').trim()
-      const parsed = Number(rawVal)
-      if (rawVal === '' || !Number.isFinite(parsed) || parsed < min || parsed > max) {
-        errors[field] = message
-      }
+    Object.keys(NUMERIC_RULES).forEach((field) => {
+      const msg = validateSingleField(field, formData[field])
+      if (msg) errors[field] = msg
     })
 
-    const binaryRules = [
-      ['sex', 'Please select biological sex.'],
-      ['anaemia', 'Please select anaemia status.'],
-      ['diabetes', 'Please select diabetes status.'],
-      ['high_blood_pressure', 'Please select high blood pressure status.'],
-      ['smoking', 'Please select smoking history status.'],
-    ]
-
-    binaryRules.forEach(([field, message]) => {
-      if (formData[field] !== 0 && formData[field] !== 1) {
-        errors[field] = message
-      }
+    Object.keys(BINARY_RULES).forEach((field) => {
+      const msg = validateSingleField(field, formData[field])
+      if (msg) errors[field] = msg
     })
 
     setFieldErrors(errors)
+
+    const firstKey = Object.keys(errors)[0]
+    if (firstKey && typeof document !== 'undefined') {
+      const domId = FIELD_DOM_IDS[firstKey]
+      const targetEl = domId ? document.getElementById(domId) : null
+      if (targetEl && typeof targetEl.focus === 'function') {
+        targetEl.focus()
+      }
+    }
+
     return Object.keys(errors).length === 0
   }
 
   const handleSubmit = async (e) => {
     if (e && e.preventDefault) e.preventDefault()
-    if (loading) return
+    if (submittingRef.current || loading) return
 
     setApiError(null)
     if (!validate()) return
 
+    submittingRef.current = true
     setLoading(true)
 
     const payload = Object.fromEntries(
@@ -199,7 +304,7 @@ export default function DoctorDashboard({
         requestHeaders['Authorization'] = `Bearer ${accessToken}`
       }
 
-      // Exclusively invoke Logistic Regression endpoint (never ANN)
+      // Strictly invoke Logistic Regression production endpoints (never neural net)
       const endpointsToTry = getPredictionCandidateUrls('lr')
       let response = null
       let data = null
@@ -258,7 +363,7 @@ export default function DoctorDashboard({
       if (!response || !response.ok || !data) {
         throw new Error(
           lastParsedError?.message ||
-            'Could not connect to the FastAPI prediction server. Please verify the backend is active.'
+          'Could not connect to the FastAPI prediction server. Please verify the backend is active.'
         )
       }
 
@@ -271,40 +376,24 @@ export default function DoctorDashboard({
         second: '2-digit',
       })
 
-      let savedAssessment = null
-      let savedPrediction = null
-      const recordTargetId = initialDraft?.recordId || initialRecord?.id
-      const recordTargetCode = initialDraft?.assessmentCode || initialRecord?.assessmentCode
+      let persisted = null
+      let persistenceStatus = 'saved'
+      let persistenceError = null
+      const recordTargetId = initialDraft?.recordId || initialRecord?.id || null
+      const recordTargetCode = initialDraft?.assessmentCode || initialRecord?.assessmentCode || null
 
       try {
-        savedAssessment = saveAssessment({
-          id: recordTargetId,
-          assessmentCode: recordTargetCode,
-          patientReferenceId: trimmedRef,
-          doctorName: cleanDoctorName,
-          doctorId: doctorUser?.email || 'DR-CURRENT',
-          ...payload,
-          model: data.model || 'Logistic Regression',
-          predictedClass: data.predicted_class,
-          predictedLabel: data.predicted_label,
-          predictedProbability: data.predicted_probability,
-          predictionTimestamp: displayTimestamp,
+        persisted = await persistPredictionAssessment({
+          patientInputs: payload,
+          predictionData: data,
+          existingRecordId: recordTargetId,
         })
-
-        savedPrediction = savePrediction({
-          assessmentId: savedAssessment.id,
-          assessmentCode: savedAssessment.assessmentCode,
-          patientReferenceId: trimmedRef,
-          modelName: data.model || 'Logistic Regression',
-          predictedClass: data.predicted_class,
-          predictedLabel: data.predicted_label,
-          predictedProbability: data.predicted_probability,
-          classificationThreshold: Number(data.threshold ?? 0.5),
-          modelVersion: 'v1.0.0',
-          inputs: { ...payload },
-        })
+        invalidateSwrResource(getDoctorCacheScope(doctorUser))
       } catch (err) {
-        console.warn('Could not save assessment/prediction record locally:', err)
+        persistenceStatus = 'failed'
+        persistenceError =
+          err?.message ||
+          'Prediction computed, but saving the assessment to the clinical database failed.'
       }
 
       setApiError(null)
@@ -314,151 +403,184 @@ export default function DoctorDashboard({
           predictionResponse: data,
           patientInputs: payload,
           patientRef: trimmedRef,
-          assessmentCode: savedAssessment?.assessmentCode || recordTargetCode || null,
-          predictionCode: savedPrediction?.predictionCode || null,
+          assessmentId: persisted?.assessmentId || recordTargetId,
+          assessmentCode: persisted?.assessmentCode || recordTargetCode || null,
+          predictionCode: persisted?.predictionCode || null,
+          persistenceStatus,
+          persistenceError,
           displayTimestamp,
           draft: {
             patientRef: trimmedRef,
             formData: { ...formData },
-            recordId: savedAssessment?.id || recordTargetId,
-            assessmentCode: savedAssessment?.assessmentCode || recordTargetCode,
+            recordId: persisted?.assessmentId || recordTargetId,
+            assessmentCode: persisted?.assessmentCode || recordTargetCode,
           },
         })
       }
     } catch (error) {
       setApiError(error.message || 'Unable to complete clinical prediction request.')
     } finally {
+      submittingRef.current = false
       setLoading(false)
     }
   }
 
-  const handleReset = () => {
+  const performReset = () => {
     setFormData({ ...BLANK_FORM_STATE })
     setPatientRef('')
     setFieldErrors({})
     setApiError(null)
+    setResetConfirmOpen(false)
   }
 
-  const handleFillExampleInputs = () => {
-    setPatientRef(EXAMPLE_INPUT_PROFILE.patientRef)
-    setFormData({ ...EXAMPLE_INPUT_PROFILE.formData })
+  const hasEnteredData =
+    Boolean(patientRef && patientRef.trim()) ||
+    Object.values(formData).some((v) => v !== '' && v !== null && v !== undefined)
+
+  const handleRequestReset = () => {
+    if (loading) return
+    if (hasEnteredData) {
+      setResetConfirmOpen(true)
+    } else {
+      performReset()
+    }
+  }
+
+  const completedBiomarkers = countValidatedBiomarkers(formData)
+  const patientRefReady = Boolean(patientRef && patientRef.trim())
+  const canSubmit = patientRefReady && completedBiomarkers === 11
+
+  const demoCount =
+    (patientRefReady ? 1 : 0) +
+    (!validateSingleField('age', formData.age) ? 1 : 0) +
+    (!validateSingleField('sex', formData.sex) ? 1 : 0)
+  const historyCount = ['anaemia', 'diabetes', 'high_blood_pressure', 'smoking'].filter(
+    (k) => !validateSingleField(k, formData[k])
+  ).length
+  const labCount = ['ejection_fraction', 'serum_creatinine', 'serum_sodium', 'platelets', 'creatinine_phosphokinase'].filter(
+    (k) => !validateSingleField(k, formData[k])
+  ).length
+
+  const applySampleProfile = (profileKey) => {
+    const sample = SAMPLE_PROFILES[profileKey]
+    if (!sample) return
+    setPatientRef(sample.patientRef)
+    setFormData({ ...sample.formData })
     setFieldErrors({})
     setApiError(null)
   }
 
   return (
-    <div className={`dashboard-page ${embedded ? 'embedded-view' : ''}`}>
+    <div className="np-page-shell">
       {!embedded && (
-        <header className="app-topbar">
-          <div className="topbar-container">
-            <div className="topbar-left">
-              <div className="topbar-logo" aria-hidden="true">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z" />
-                </svg>
-              </div>
-              <div>
-                <div className="topbar-title-row">
-                  <h1 className="topbar-title">Patient Risk Assessment</h1>
-                </div>
-                <p className="topbar-subtitle">Clinical Decision Support Workspace</p>
-              </div>
+        <header className="np-top-header">
+          <div className="np-header-left">
+            <div className="np-header-titles">
+              <h1 className="np-header-title">Patient Risk Assessment</h1>
+              <p className="np-header-subtitle">Clinical Decision Support Workspace</p>
             </div>
-
-            <div className="topbar-right">
-              <ThemeToggle className="topbar-theme-toggle" />
-              <div
-                className="doctor-profile-pill clickable-pill"
-                title={`${cleanDoctorName} — ${cleanRole} (Click to change photo)`}
-                onClick={() => setShowPhotoModal(true)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setShowPhotoModal(true) }}
-              >
-                <div className="doctor-avatar" aria-hidden="true">
-                  <DoctorAvatar
-                    photoUrl={doctorUser?.profilePhotoUrl || doctorUser?.profile_photo_url}
-                    initials={avatarInitials}
-                    alt={cleanDoctorName}
-                    email={doctorUser?.email}
-                  />
-                </div>
-                <div className="doctor-info">
-                  <span className="doctor-name">{cleanDoctorName}</span>
-                  <span className="doctor-role">{cleanRole}</span>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                className="btn-logout"
-                onClick={onLogout}
-                title="Sign out of doctor portal"
-                aria-label="Logout"
-              >
-                <span>Logout</span>
-              </button>
-            </div>
+          </div>
+          <div className="np-header-right">
+            <ThemeToggle />
+            <button
+              type="button"
+              className="np-header-profile-pill"
+              onClick={() => setShowPhotoModal(true)}
+            >
+              <span className="np-avatar-ring" style={{ width: '30px', height: '30px' }}>
+                <DoctorAvatar
+                  photoUrl={doctorUser?.profilePhotoUrl || doctorUser?.profile_photo_url}
+                  initials={avatarInitials}
+                  alt={cleanDoctorName}
+                  email={doctorUser?.email}
+                />
+              </span>
+              <span className="np-header-profile-text">
+                <span className="np-header-profile-name">{cleanDoctorName}</span>
+                <span className="np-header-profile-role">{cleanRole}</span>
+              </span>
+            </button>
+            <SecondaryButton size="sm" onClick={onLogout}>
+              Sign Out
+            </SecondaryButton>
           </div>
         </header>
       )}
 
       <div className="patient-assessment-shell">
         {/* Clean Full-Width Assessment Header */}
-        <section className="assessment-intro-card">
+        <motion.section
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.26, ease: [0.22, 1, 0.36, 1] }}
+          className="assessment-intro-card"
+        >
           <div className="assessment-intro-text">
+            <StatusBadge tone="cyan" dot size="sm">
+              Logistic Regression Clinical Pipeline &bull; 11 Variables
+            </StatusBadge>
             <h2>Patient Risk Assessment</h2>
             <p>
-              Enter patient identification, documented clinical conditions, and baseline laboratory measurements across the 11 clinical parameters to generate an individual prediction report.
+              Enter patient identification, baseline demographics, documented medical history, and laboratory biomarkers across all 11 model inputs to generate an individual prediction estimate.
             </p>
           </div>
+
           <div className="assessment-intro-actions">
-            <button
-              type="button"
-              className="btn-dash-secondary assessment-helper-btn"
-              onClick={handleFillExampleInputs}
+            <SecondaryButton
+              size="sm"
+              onClick={() => applySampleProfile('moderate')}
               disabled={loading}
-              title="Populate the form fields with example clinical values for testing"
+              title="Populate with sample clinical case PT-2026-042"
             >
-              Fill Example Inputs
-            </button>
-            <button
-              type="button"
-              className="btn-dash-secondary assessment-helper-btn"
-              onClick={handleReset}
+              <Sparkles size={14} aria-hidden="true" />
+              <span>Fill Example Inputs</span>
+            </SecondaryButton>
+            <SecondaryButton
+              size="sm"
+              onClick={() => applySampleProfile('low')}
               disabled={loading}
+              title="Populate lower-risk clinical profile sample"
             >
-              Clear Form
-            </button>
+              Low Risk Sample
+            </SecondaryButton>
+            <SecondaryButton
+              size="sm"
+              onClick={() => applySampleProfile('high')}
+              disabled={loading}
+              title="Populate elevated-risk clinical profile sample"
+            >
+              High Risk Sample
+            </SecondaryButton>
+            <SecondaryButton size="sm" onClick={handleRequestReset} disabled={loading}>
+              <RotateCcw size={14} aria-hidden="true" />
+              <span>Clear Form</span>
+            </SecondaryButton>
           </div>
-        </section>
+        </motion.section>
+
+        {/* Clinical Decision-Support & Limitations Notice */}
+        <div className="np-form-safety-banner" role="note" aria-label="Clinical Decision-Support Scope and Safety Notice">
+          <ShieldCheck size={18} strokeWidth={2} style={{ color: 'var(--accent-cyan)', flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
+          <div>
+            <strong>Clinical Decision-Support Disclosure: </strong>
+            This assessment outputs a <strong>model-estimated probability</strong> from a frozen Logistic Regression model (decision boundary 0.50). It is <strong>not a medical diagnosis</strong>, is not a substitute for clinician judgment, and has <strong>not been externally validated</strong>. Educational prototype only; not for medical decisions.
+          </div>
+        </div>
 
         {/* API Error Alert */}
         {apiError && (
-          <div className="alert-banner error" role="alert">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <circle cx="12" cy="12" r="10" />
-              <line x1="12" y1="8" x2="12" y2="12" />
-              <line x1="12" y1="16" x2="12.01" y2="16" />
-            </svg>
-            <div className="alert-text">
-              <strong>Prediction Error: </strong>
-              <span>{apiError}</span>
-            </div>
-            <button type="button" className="btn-alert-retry" onClick={handleSubmit} disabled={loading}>
-              Retry
-            </button>
-          </div>
+          <ErrorState
+            title="Prediction Error"
+            message={apiError}
+            onRetry={handleSubmit}
+            retryDisabled={loading || !canSubmit}
+          />
         )}
 
         {/* Validation Summary Banner */}
         {Object.keys(fieldErrors).length > 0 && (
           <div className="alert-banner warning" role="alert">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
-              <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
-              <line x1="12" y1="9" x2="12" y2="13" />
-              <line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
+            <AlertTriangle size={18} strokeWidth={2} style={{ color: 'var(--risk-moderate)', flexShrink: 0 }} aria-hidden="true" />
             <div className="alert-text">
               <strong>Validation Required: </strong>
               <span>Please review and complete the {Object.keys(fieldErrors).length} highlighted clinical field(s) before generating a prediction.</span>
@@ -466,38 +588,44 @@ export default function DoctorDashboard({
           </div>
         )}
 
-        {/* Full-Width Clinical Form Card (Zero Right Side Panel) */}
-        <section className="card assessment-form-card" aria-label="Patient Clinical Parameters Form">
+        {/* Full-Width Clinical Form Card */}
+        <section className="assessment-form-card" aria-label="Patient Clinical Parameters Form">
           <div className="card-header">
             <div className="card-header-title-row">
               <h3 className="card-title">Clinical &amp; Laboratory Input Form</h3>
-              <span className="card-counter-tag">11 Required Clinical Features</span>
+              <span className="card-counter-tag np-tabular">
+                {completedBiomarkers} / 11 Features Validated
+              </span>
             </div>
             <p className="card-subtitle">
-              All baseline clinical parameters are validated before computing the assessment on the dedicated results dashboard.
+              Required tracking ID plus 11 baseline variables. Valid measurements outside suggested reference spans trigger informational indicators without blocking submission.
             </p>
           </div>
 
           <div className="card-body">
             <form onSubmit={handleSubmit} noValidate>
-              {/* Group 1: Patient Identification & Demographics */}
+              {/* Group 1: Patient Demographics */}
               <div className="form-group-section">
                 <div className="section-title-row">
                   <span className="section-num">1</span>
                   <div>
-                    <h4 className="section-heading">Patient Identification &amp; Demographics</h4>
-                    <p className="section-desc">Tracking identifier, age, and recorded biological sex</p>
+                    <h4 className="section-heading">Patient Demographics</h4>
+                    <p className="section-desc">Non-identifying tracking identifier, chronological age, and recorded biological sex</p>
                   </div>
+                  <span className={`np-section-progress-pill ${demoCount === 3 ? 'is-complete' : ''}`}>
+                    {demoCount} / 3 Ready
+                  </span>
                 </div>
 
                 <div className="assessment-grid-three">
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="param-patient-ref">
-                      <span className="label-with-tip">
-                        Patient Reference ID <span className="req-star" title="Required">*</span>
-                      </span>
-                      <span className="field-unit">e.g. PT-2026-001</span>
-                    </label>
+                  <BiomarkerInput
+                    id="param-patient-ref"
+                    label="Patient Reference ID"
+                    unit="Non-PII identifier"
+                    tooltip="Non-identifying clinical tracking identifier stored with this assessment record (e.g. PT-2026-001)."
+                    error={fieldErrors.patientRef}
+                    errorId="ref-err"
+                  >
                     <input
                       id="param-patient-ref"
                       type="text"
@@ -505,320 +633,349 @@ export default function DoctorDashboard({
                       className={`form-input ${fieldErrors.patientRef ? 'has-error' : ''}`}
                       value={patientRef}
                       onChange={(e) => {
-                        setPatientRef(e.target.value)
+                        const val = e.target.value
+                        setPatientRef(val)
                         if (fieldErrors.patientRef) {
-                          setFieldErrors((prev) => {
-                            const updated = { ...prev }
-                            delete updated.patientRef
-                            return updated
-                          })
+                          handleFieldBlur('patientRef', val)
                         }
                       }}
+                      onBlur={(e) => handleFieldBlur('patientRef', e.target.value)}
                       disabled={loading}
                       maxLength={40}
+                      autoComplete="off"
                       aria-invalid={!!fieldErrors.patientRef}
                       aria-describedby={fieldErrors.patientRef ? 'ref-err' : undefined}
                     />
-                    {fieldErrors.patientRef && <span id="ref-err" className="field-error-msg">{fieldErrors.patientRef}</span>}
-                  </div>
+                  </BiomarkerInput>
 
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="param-age">
-                      <span className="label-with-tip">
-                        Age <span className="req-star" title="Required">*</span>
-                      </span>
-                      <span className="field-unit">years (1–120)</span>
-                    </label>
+                  <BiomarkerInput
+                    id="param-age"
+                    label="Age"
+                    unit="years (1–120)"
+                    tooltip="Chronological age at assessment. Dataset cohort range: 40–95 years (mean ~60.8)."
+                    error={fieldErrors.age}
+                    errorId="age-err"
+                    referenceStatus={evaluateReferenceRange('age', formData.age)}
+                  >
                     <input
                       id="param-age"
                       type="number"
+                      inputMode="decimal"
+                      min={1}
+                      max={120}
                       step="any"
                       placeholder="e.g. 60"
                       className={`form-input ${fieldErrors.age ? 'has-error' : ''}`}
                       value={formData.age}
                       onChange={(e) => handleInputChange('age', e.target.value)}
+                      onBlur={(e) => handleFieldBlur('age', e.target.value)}
                       disabled={loading}
                       aria-invalid={!!fieldErrors.age}
                       aria-describedby={fieldErrors.age ? 'age-err' : undefined}
                     />
-                    {fieldErrors.age && <span id="age-err" className="field-error-msg">{fieldErrors.age}</span>}
-                  </div>
+                  </BiomarkerInput>
 
-                  <div className="form-field">
-                    <label className="form-label" id="lbl-sex">
-                      <span className="label-with-tip">
-                        Biological Sex <span className="req-star" title="Required">*</span>
-                      </span>
-                      <span className="field-unit">Female (0) / Male (1)</span>
-                    </label>
-                    <div
-                      className={`segmented-toggle sliding-segmented-toggle ${
-                        formData.sex === 1 ? 'pos-right' : formData.sex === 0 ? 'pos-left' : 'pos-unset'
-                      } ${fieldErrors.sex ? 'toggle-error' : ''}`}
-                      role="radiogroup"
-                      aria-labelledby="lbl-sex"
-                    >
-                      {formData.sex !== null && <div className="segmented-sliding-glider" aria-hidden="true" />}
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={formData.sex === 0}
-                        className={`toggle-btn segmented-opt-btn ${formData.sex === 0 ? 'active' : ''}`}
-                        onClick={() => handleInputChange('sex', 0)}
-                        disabled={loading}
-                      >
-                        Female (0)
-                      </button>
-                      <button
-                        type="button"
-                        role="radio"
-                        aria-checked={formData.sex === 1}
-                        className={`toggle-btn segmented-opt-btn ${formData.sex === 1 ? 'active' : ''}`}
-                        onClick={() => handleInputChange('sex', 1)}
-                        disabled={loading}
-                      >
-                        Male (1)
-                      </button>
-                    </div>
-                    {fieldErrors.sex && <span className="field-error-msg">{fieldErrors.sex}</span>}
-                  </div>
+                  <BiomarkerInput
+                    id="lbl-sex"
+                    label="Biological Sex"
+                    unit="Female (0) / Male (1)"
+                    tooltip="Recorded biological sex indicator from dataset specification (0 = Female, 1 = Male)."
+                    error={fieldErrors.sex}
+                    errorId="sex-err"
+                  >
+                    <SegmentedClinicalToggle
+                      labelId="lbl-sex"
+                      errorId="sex-err"
+                      value={formData.sex}
+                      onChange={(val) => handleInputChange('sex', val)}
+                      disabled={loading}
+                      hasError={!!fieldErrors.sex}
+                      zeroLabel="Female (0)"
+                      oneLabel="Male (1)"
+                      variant="demographic"
+                    />
+                  </BiomarkerInput>
                 </div>
               </div>
 
-              {/* Group 2: Laboratory & Clinical Measurements */}
+              {/* Group 2: Medical History */}
               <div className="form-group-section">
                 <div className="section-title-row">
                   <span className="section-num">2</span>
                   <div>
-                    <h4 className="section-heading">Laboratory &amp; Clinical Measurements</h4>
-                    <p className="section-desc">Quantitative echocardiographic and blood biomarker readings</p>
+                    <h4 className="section-heading">Medical History</h4>
+                    <p className="section-desc">Documented baseline conditions and active smoking status (0 = No, 1 = Yes)</p>
                   </div>
+                  <span className={`np-section-progress-pill ${historyCount === 4 ? 'is-complete' : ''}`}>
+                    {historyCount} / 4 Ready
+                  </span>
+                </div>
+
+                <div className="assessment-grid-two">
+                  {[
+                    {
+                      key: 'anaemia',
+                      label: 'Anaemia',
+                      unit: 'Hb < 12 g/dL',
+                      id: 'lbl-anaemia',
+                      errId: 'anaemia-err',
+                      tip: 'Documented decrease in red blood cells or hemoglobin concentration (<12 g/dL).',
+                    },
+                    {
+                      key: 'diabetes',
+                      label: 'Diabetes',
+                      unit: 'Confirmed diagnosis',
+                      id: 'lbl-diabetes',
+                      errId: 'diabetes-err',
+                      tip: 'Documented baseline history of diabetes mellitus.',
+                    },
+                    {
+                      key: 'high_blood_pressure',
+                      label: 'High Blood Pressure',
+                      unit: 'Hypertension history',
+                      id: 'lbl-hbp',
+                      errId: 'hbp-err',
+                      tip: 'Documented arterial hypertension in the patient clinical record.',
+                    },
+                    {
+                      key: 'smoking',
+                      label: 'Smoking',
+                      unit: 'Active tobacco habit',
+                      id: 'lbl-smoking',
+                      errId: 'smoking-err',
+                      tip: 'Active combustible tobacco consumption at clinical assessment time.',
+                    },
+                  ].map((item) => (
+                    <BiomarkerInput
+                      key={item.key}
+                      id={item.id}
+                      label={item.label}
+                      unit={item.unit}
+                      tooltip={item.tip}
+                      error={fieldErrors[item.key]}
+                      errorId={item.errId}
+                    >
+                      <SegmentedClinicalToggle
+                        labelId={item.id}
+                        errorId={item.errId}
+                        value={formData[item.key]}
+                        onChange={(val) => handleInputChange(item.key, val)}
+                        disabled={loading}
+                        hasError={!!fieldErrors[item.key]}
+                        zeroLabel="No (0)"
+                        oneLabel="Yes (1)"
+                        variant="clinical"
+                      />
+                    </BiomarkerInput>
+                  ))}
+                </div>
+              </div>
+
+              {/* Group 3: Laboratory & Cardiac Measurements */}
+              <div className="form-group-section">
+                <div className="section-title-row">
+                  <span className="section-num">3</span>
+                  <div>
+                    <h4 className="section-heading">Laboratory &amp; Cardiac Measurements</h4>
+                    <p className="section-desc">Quantitative cardiac function and serum chemistry readings with non-blocking reference anchors</p>
+                  </div>
+                  <span className={`np-section-progress-pill ${labCount === 5 ? 'is-complete' : ''}`}>
+                    {labCount} / 5 Ready
+                  </span>
                 </div>
 
                 <div className="assessment-grid-three">
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="param-ef">
-                      <span className="label-with-tip">
-                        Ejection Fraction <span className="req-star" title="Required">*</span>
-                      </span>
-                      <span className="field-unit">% (norm: 50–70)</span>
-                    </label>
+                  <BiomarkerInput
+                    id="param-ef"
+                    label="Ejection Fraction"
+                    unit="% (1–100; ref 50–70)"
+                    tooltip="Percentage of blood pumped out of the left ventricle each beat. Cohort range: 14–80%. Color bar shows informational ref bounds only."
+                    error={fieldErrors.ejection_fraction}
+                    errorId="ef-err"
+                    referenceStatus={evaluateReferenceRange('ejection_fraction', formData.ejection_fraction)}
+                  >
                     <input
                       id="param-ef"
                       type="number"
+                      inputMode="decimal"
+                      min={1}
+                      max={100}
                       step="any"
                       placeholder="e.g. 38"
                       className={`form-input ${fieldErrors.ejection_fraction ? 'has-error' : ''}`}
                       value={formData.ejection_fraction}
                       onChange={(e) => handleInputChange('ejection_fraction', e.target.value)}
+                      onBlur={(e) => handleFieldBlur('ejection_fraction', e.target.value)}
                       disabled={loading}
                       aria-invalid={!!fieldErrors.ejection_fraction}
                       aria-describedby={fieldErrors.ejection_fraction ? 'ef-err' : undefined}
                     />
-                    {fieldErrors.ejection_fraction && <span id="ef-err" className="field-error-msg">{fieldErrors.ejection_fraction}</span>}
-                  </div>
+                  </BiomarkerInput>
 
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="param-creatinine">
-                      <span className="label-with-tip">
-                        Serum Creatinine <span className="req-star" title="Required">*</span>
-                      </span>
-                      <span className="field-unit">mg/dL (norm: 0.7–1.3)</span>
-                    </label>
+                  <BiomarkerInput
+                    id="param-creatinine"
+                    label="Serum Creatinine"
+                    unit="mg/dL (ref 0.7–1.3)"
+                    tooltip="Renal filtration marker in blood serum. Valid input range: 0.1–25 mg/dL. Color bar shows informational ref bounds only."
+                    error={fieldErrors.serum_creatinine}
+                    errorId="creat-err"
+                    referenceStatus={evaluateReferenceRange('serum_creatinine', formData.serum_creatinine)}
+                  >
                     <input
                       id="param-creatinine"
                       type="number"
+                      inputMode="decimal"
+                      min={0.1}
+                      max={25}
                       step="any"
                       placeholder="e.g. 1.1"
                       className={`form-input ${fieldErrors.serum_creatinine ? 'has-error' : ''}`}
                       value={formData.serum_creatinine}
                       onChange={(e) => handleInputChange('serum_creatinine', e.target.value)}
+                      onBlur={(e) => handleFieldBlur('serum_creatinine', e.target.value)}
                       disabled={loading}
                       aria-invalid={!!fieldErrors.serum_creatinine}
                       aria-describedby={fieldErrors.serum_creatinine ? 'creat-err' : undefined}
                     />
-                    {fieldErrors.serum_creatinine && <span id="creat-err" className="field-error-msg">{fieldErrors.serum_creatinine}</span>}
-                  </div>
+                  </BiomarkerInput>
 
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="param-sodium">
-                      <span className="label-with-tip">
-                        Serum Sodium <span className="req-star" title="Required">*</span>
-                      </span>
-                      <span className="field-unit">mEq/L (norm: 135–145)</span>
-                    </label>
+                  <BiomarkerInput
+                    id="param-sodium"
+                    label="Serum Sodium"
+                    unit="mEq/L (ref 135–145)"
+                    tooltip="Extracellular plasma sodium level. Valid input range: 50–200 mEq/L. Color bar shows informational ref bounds only."
+                    error={fieldErrors.serum_sodium}
+                    errorId="sod-err"
+                    referenceStatus={evaluateReferenceRange('serum_sodium', formData.serum_sodium)}
+                  >
                     <input
                       id="param-sodium"
                       type="number"
+                      inputMode="decimal"
+                      min={50}
+                      max={200}
                       step="any"
                       placeholder="e.g. 137"
                       className={`form-input ${fieldErrors.serum_sodium ? 'has-error' : ''}`}
                       value={formData.serum_sodium}
                       onChange={(e) => handleInputChange('serum_sodium', e.target.value)}
+                      onBlur={(e) => handleFieldBlur('serum_sodium', e.target.value)}
                       disabled={loading}
                       aria-invalid={!!fieldErrors.serum_sodium}
                       aria-describedby={fieldErrors.serum_sodium ? 'sod-err' : undefined}
                     />
-                    {fieldErrors.serum_sodium && <span id="sod-err" className="field-error-msg">{fieldErrors.serum_sodium}</span>}
-                  </div>
+                  </BiomarkerInput>
 
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="param-platelets">
-                      <span className="label-with-tip">
-                        Platelets <span className="req-star" title="Required">*</span>
-                      </span>
-                      <span className="field-unit">cells/µL (norm: 150k–450k)</span>
-                    </label>
+                  <BiomarkerInput
+                    id="param-platelets"
+                    label="Platelets"
+                    unit="cells/µL (ref 150k–450k)"
+                    tooltip="Peripheral thrombocyte count. Valid input range: 1–1,500,000 cells/µL. Color bar shows informational ref bounds only."
+                    error={fieldErrors.platelets}
+                    errorId="plat-err"
+                    referenceStatus={evaluateReferenceRange('platelets', formData.platelets)}
+                  >
                     <input
                       id="param-platelets"
                       type="number"
+                      inputMode="decimal"
+                      min={1}
+                      max={1500000}
                       step="any"
                       placeholder="e.g. 260000"
                       className={`form-input ${fieldErrors.platelets ? 'has-error' : ''}`}
                       value={formData.platelets}
                       onChange={(e) => handleInputChange('platelets', e.target.value)}
+                      onBlur={(e) => handleFieldBlur('platelets', e.target.value)}
                       disabled={loading}
                       aria-invalid={!!fieldErrors.platelets}
                       aria-describedby={fieldErrors.platelets ? 'plat-err' : undefined}
                     />
-                    {fieldErrors.platelets && <span id="plat-err" className="field-error-msg">{fieldErrors.platelets}</span>}
-                  </div>
+                  </BiomarkerInput>
 
-                  <div className="form-field">
-                    <label className="form-label" htmlFor="param-cpk">
-                      <span className="label-with-tip">
-                        Creatinine Phosphokinase <span className="req-star" title="Required">*</span>
-                      </span>
-                      <span className="field-unit">mcg/L (norm: 10–120)</span>
-                    </label>
+                  <BiomarkerInput
+                    id="param-cpk"
+                    label="Creatinine Phosphokinase"
+                    unit="mcg/L (ref 10–120)"
+                    tooltip="Enzyme concentration reflecting muscle or myocardial cell turnover. Valid range: 1–10,000 mcg/L."
+                    error={fieldErrors.creatinine_phosphokinase}
+                    errorId="cpk-err"
+                    referenceStatus={evaluateReferenceRange('creatinine_phosphokinase', formData.creatinine_phosphokinase)}
+                  >
                     <input
                       id="param-cpk"
                       type="number"
+                      inputMode="decimal"
+                      min={1}
+                      max={10000}
                       step="any"
                       placeholder="e.g. 250"
                       className={`form-input ${fieldErrors.creatinine_phosphokinase ? 'has-error' : ''}`}
                       value={formData.creatinine_phosphokinase}
                       onChange={(e) => handleInputChange('creatinine_phosphokinase', e.target.value)}
+                      onBlur={(e) => handleFieldBlur('creatinine_phosphokinase', e.target.value)}
                       disabled={loading}
                       aria-invalid={!!fieldErrors.creatinine_phosphokinase}
                       aria-describedby={fieldErrors.creatinine_phosphokinase ? 'cpk-err' : undefined}
                     />
-                    {fieldErrors.creatinine_phosphokinase && <span id="cpk-err" className="field-error-msg">{fieldErrors.creatinine_phosphokinase}</span>}
-                  </div>
+                  </BiomarkerInput>
                 </div>
               </div>
 
-              {/* Group 3: Documented Clinical History */}
-              <div className="form-group-section">
-                <div className="section-title-row">
-                  <span className="section-num">3</span>
-                  <div>
-                    <h4 className="section-heading">Clinical History &amp; Baseline Conditions</h4>
-                    <p className="section-desc">Binary documented comorbidities and lifestyle history</p>
-                  </div>
+              {/* Refined Prediction Processing State */}
+              {loading && (
+                <div className="np-loading-overlay-card">
+                  <LoadingState
+                    compact
+                    title="Generating Clinical Risk Assessment"
+                    description="Transmitting validated 11-biomarker vector to the Logistic Regression pipeline and computing standardized feature contributions..."
+                  />
                 </div>
+              )}
 
-                <div className="assessment-grid-two">
-                  {[
-                    { key: 'anaemia', label: 'Anaemia', unit: 'Hb < 12 g/dL', id: 'lbl-anaemia' },
-                    { key: 'diabetes', label: 'Diabetes', unit: 'Documented diagnosis', id: 'lbl-diabetes' },
-                    { key: 'high_blood_pressure', label: 'High Blood Pressure', unit: 'Hypertension', id: 'lbl-hbp' },
-                    { key: 'smoking', label: 'Smoking', unit: 'Tobacco history', id: 'lbl-smoking' },
-                  ].map((item) => (
-                    <div className="form-field" key={item.key}>
-                      <label className="form-label" id={item.id}>
-                        <span className="label-with-tip">
-                          {item.label} <span className="req-star" title="Required">*</span>
-                        </span>
-                        <span className="field-unit">{item.unit}</span>
-                      </label>
-                      <div
-                        className={`segmented-toggle sliding-segmented-toggle ${
-                          formData[item.key] === 1
-                            ? 'pos-right'
-                            : formData[item.key] === 0
-                              ? 'pos-left'
-                              : 'pos-unset'
-                        } ${fieldErrors[item.key] ? 'toggle-error' : ''}`}
-                        role="radiogroup"
-                        aria-labelledby={item.id}
-                      >
-                        {formData[item.key] !== null && <div className="segmented-sliding-glider" aria-hidden="true" />}
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={formData[item.key] === 0}
-                          className={`toggle-btn segmented-opt-btn ${formData[item.key] === 0 ? 'active' : ''}`}
-                          onClick={() => handleInputChange(item.key, 0)}
-                          disabled={loading}
-                        >
-                          No (0)
-                        </button>
-                        <button
-                          type="button"
-                          role="radio"
-                          aria-checked={formData[item.key] === 1}
-                          className={`toggle-btn segmented-opt-btn ${formData[item.key] === 1 ? 'active' : ''}`}
-                          onClick={() => handleInputChange(item.key, 1)}
-                          disabled={loading}
-                        >
-                          Yes (1)
-                        </button>
-                      </div>
-                      {fieldErrors[item.key] && <span className="field-error-msg">{fieldErrors[item.key]}</span>}
-                    </div>
-                  ))}
-                </div>
-              </div>
+              <div className="np-form-sticky-spacer" aria-hidden="true" />
 
-              {/* Form Footer & Primary Generate Prediction Action */}
-              <div className="form-action-bar assessment-submit-bar">
-                <button
-                  type="button"
-                  className="btn-secondary btn-reset-form"
-                  onClick={handleReset}
-                  disabled={loading}
-                >
-                  Reset Form
-                </button>
-
-                <button
-                  type="submit"
-                  className="btn-primary btn-predict assessment-submit-btn"
-                  disabled={loading}
-                  aria-busy={loading}
-                >
-                  {loading ? (
-                    <>
-                      <span className="spinner" aria-hidden="true" />
-                      <span>Generating Assessment...</span>
-                    </>
-                  ) : (
-                    <>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
-                        <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                      </svg>
-                      <span>Generate Prediction</span>
-                    </>
-                  )}
-                </button>
-              </div>
+              {/* Sticky Live Preview Footer Bar */}
+              <AssessmentStickyFooter
+                completedCount={completedBiomarkers}
+                totalCount={11}
+                patientRefReady={patientRefReady}
+                canSubmit={canSubmit}
+                loading={loading}
+                onReset={handleRequestReset}
+              />
             </form>
           </div>
         </section>
       </div>
 
-      <DoctorProfilePhotoModal
-        isOpen={showPhotoModal}
-        onClose={() => setShowPhotoModal(false)}
-        doctorUser={doctorUser}
-        currentPhotoUrl={doctorUser?.profilePhotoUrl || doctorUser?.profile_photo_url}
-        onPhotoUpdated={(newPhotoUrl) => {
-          if (onUpdateDoctorUser) {
-            onUpdateDoctorUser({ profilePhotoUrl: newPhotoUrl, profile_photo_url: newPhotoUrl })
-          }
-        }}
+      <ConfirmDialog
+        open={resetConfirmOpen}
+        onClose={() => setResetConfirmOpen(false)}
+        onConfirm={performReset}
+        title="Reset Clinical Assessment Form?"
+        kicker="Confirm Reset"
+        description="Clearing the form will erase the entered Patient Reference ID and all clinical biomarker values currently in this session."
+        confirmLabel="Reset All Inputs"
+        cancelLabel="Keep Entered Values"
+        tone="danger"
       />
+
+      {showPhotoModal && (
+        <Suspense fallback={null}>
+          <DoctorProfilePhotoModal
+            isOpen={showPhotoModal}
+            onClose={() => setShowPhotoModal(false)}
+            doctorUser={doctorUser}
+            currentPhotoUrl={doctorUser?.profilePhotoUrl || doctorUser?.profile_photo_url}
+            onPhotoUpdated={(newPhotoUrl) => {
+              if (onUpdateDoctorUser) {
+                onUpdateDoctorUser({ profilePhotoUrl: newPhotoUrl, profile_photo_url: newPhotoUrl })
+              }
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }

@@ -118,6 +118,23 @@ function formatCohortMean(item) {
   return `${Number(item.cohort_mean).toFixed(2)} ${item.unit}`.trim()
 }
 
+export function formatCohortAverage(item) {
+  if (!item || item.cohort_mean === undefined || item.cohort_mean === null) return null
+  if (item.feature_type === 'binary') {
+    if (item.feature === 'sex') {
+      return `${(Number(item.cohort_mean) * 100).toFixed(0)}% Male in cohort`
+    }
+    return `${(Number(item.cohort_mean) * 100).toFixed(0)}% positive in cohort`
+  }
+  if (item.feature === 'platelets') {
+    return `${Math.round(Number(item.cohort_mean)).toLocaleString()} ${item.unit || ''}`.trim()
+  }
+  if (item.unit === '%') {
+    return `${Number(item.cohort_mean).toFixed(1)}%`
+  }
+  return `${Number(item.cohort_mean).toFixed(2)} ${item.unit || ''}`.trim()
+}
+
 export function buildFeatureExplanation(item) {
   const guidance = FEATURE_SAFETY_GUIDANCE[item.feature] || {
     relevancePositive: 'This parameter contributed positively toward the linear model score.',
@@ -147,12 +164,12 @@ export function buildFeatureExplanation(item) {
   const cohortRef = formatCohortMean(item)
   const signedContrib = `${contrib >= 0 ? '+' : ''}${contrib.toFixed(3)}`
 
-  let whyItMatters = ''
   const valueSentence =
     item.feature_type === 'binary'
       ? `For this patient, ${item.label.toLowerCase()} is recorded as ${item.display_value}.`
       : `For this patient, the entered ${item.label.toLowerCase()} is ${item.display_value}${cohortRef ? ` (cohort average: ${cohortRef})` : ''}.`
 
+  let whyItMatters
   if (isMinimal) {
     whyItMatters = `${valueSentence} Because this value lies close to the cohort baseline, it had only a minor net effect (${signedContrib} log-odds) on this specific Logistic Regression output.`
   } else if (isPositive) {
