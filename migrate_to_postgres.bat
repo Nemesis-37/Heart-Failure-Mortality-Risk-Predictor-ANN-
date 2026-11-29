@@ -28,7 +28,7 @@ if %ERRORLEVEL% NEQ 0 (
 
 echo.
 echo [3/3] Running Full-Stack E2E Application Workflows...
-python tests/test_full_stack_e2e_workflows.py
+python tests/integration/test_full_stack_e2e_workflows.py
 if %ERRORLEVEL% NEQ 0 (
     echo.
     echo [WARNING] Workflow verification failed.

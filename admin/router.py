@@ -64,28 +64,16 @@ from auth.security import (
     verify_legacy_password,
     verify_password,
 )
-try:
-    from models.metrics import VERIFIED_ANN_METRICS, VERIFIED_LR_METRICS
-except ImportError:
-    from frontend_metrics import VERIFIED_ANN_METRICS, VERIFIED_LR_METRICS
-
-try:
-    from backend.database.config import get_db
-except ImportError:
-    try:
-        from database import get_db
-    except ImportError:
-        from database.config import get_db
-
-try:
-    from backend.database.models import Administrator, Assessment, Doctor, DoctorSession, Prediction, EmailOTP
-except ImportError:
-    try:
-        from database.models import Administrator, Assessment, Doctor, DoctorSession, Prediction
-    except ImportError:
-        from db_models import Assessment, Doctor, EmailOTP
-    from database.models import Administrator, DoctorSession
-    Prediction = None
+from models.metrics import VERIFIED_ANN_METRICS, VERIFIED_LR_METRICS
+from backend.database.config import engine, get_db
+from backend.database.models import (
+    Administrator,
+    Assessment,
+    Doctor,
+    DoctorSession,
+    EmailOTP,
+    Prediction,
+)
 
 router = APIRouter(prefix="/admin", tags=["Administrator Portal"])
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -528,7 +516,6 @@ def get_admin_overview(
 
     db_dialect = "PostgreSQL"
     try:
-        from database import engine
         if engine and engine.dialect.name == "sqlite":
             db_dialect = "SQLite"
         elif engine and engine.dialect.name == "postgresql":
@@ -775,13 +762,13 @@ def get_single_doctor_activity(
 @router.get(
     "/model-performance",
     response_model=ModelPerformanceResponse,
-    summary="Verified 10-Fold Cross-Validation Metrics for LR & ANN (Admin Only)",
+    summary="Verified 5-Fold Cross-Validation Metrics for LR & ANN (Admin Only)",
 )
 def get_model_performance(
     current_admin: Administrator = Depends(get_current_admin),
 ):
     """
-    Returns verified retrospective 10-fold stratified cross-validation
+    Returns verified retrospective 5-fold stratified cross-validation
     benchmark metrics for both Logistic Regression and ANN models.
     """
     return ModelPerformanceResponse(

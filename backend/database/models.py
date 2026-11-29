@@ -1,14 +1,17 @@
 """
-database/models.py
-==================
+backend/database/models.py
+==========================
 SQLAlchemy ORM models for the Heart Failure Mortality Risk Predictor.
 
 These models mirror the tables defined in:
-  database/sql_server_assessments_schema.sql
+  backend/database/postgres_assessments_schema.sql
 
 Schema: clinical
 Tables:
   - clinical.Doctors      -> Doctor model
+  - clinical.EmailOTP     -> EmailOTP model
+  - clinical.Administrators -> Administrator model
+  - clinical.DoctorSessions -> DoctorSession model
   - clinical.Assessments  -> Assessment model
   - clinical.Predictions  -> Prediction model
 
@@ -78,7 +81,7 @@ class Doctor(Base):
         {"schema": "clinical", "extend_existing": True},
     )
 
-    # Primary key — UUID string (VARCHAR(64) in SQL Server)
+    # Primary key — UUID string
     doctor_id: Mapped[str] = mapped_column(
         String(64),
         primary_key=True,
@@ -331,7 +334,7 @@ class Assessment(Base):
     )
 
     # Internal UUID primary key (never shown directly in the UI)
-    # Using String(64) for cross-database compatibility (SQL Server + SQLite fallback)
+    # Using String(64) for cross-database compatibility (PostgreSQL + SQLite fallback)
     id: Mapped[str] = mapped_column(
         String(64),
         primary_key=True,
@@ -435,7 +438,7 @@ class Prediction(Base):
     )
 
     # Internal UUID primary key
-    # Using String(64) for cross-database compatibility (SQL Server + SQLite fallback)
+    # Using String(64) for cross-database compatibility (PostgreSQL + SQLite fallback)
     id: Mapped[str] = mapped_column(
         String(64),
         primary_key=True,

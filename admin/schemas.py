@@ -188,7 +188,7 @@ class ModelMetricDetail(BaseModel):
 class ModelPerformanceResponse(BaseModel):
     logistic_regression: ModelMetricDetail
     artificial_neural_network: ModelMetricDetail
-    evaluation_type: str = "10-Fold Stratified Cross-Validation"
+    evaluation_type: str = "5-Fold Stratified Cross-Validation"
     features_used: int = 11
     target_variable: str = "DEATH_EVENT"
     clinical_note: str = "Cross-validation estimates reflect internal retrospective validation on clinical cohort data."

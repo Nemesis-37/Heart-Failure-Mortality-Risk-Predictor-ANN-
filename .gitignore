@@ -49,7 +49,7 @@ storage/medical_documents/
 storage/profile_photos/
 
 # Generated test artifacts
-tests/generated_*.pdf
+tests/**/generated_*.pdf
 
 # Local backup directory
 backup_pre_cleanup/

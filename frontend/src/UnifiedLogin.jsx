@@ -352,7 +352,7 @@ export default function UnifiedLogin({ onLogin, onNavigateToRegister }) {
               </div>
               <div className="auth-feature-item-content">
                 <h3>Calibrated Logistic Regression Pipeline</h3>
-                <p>Stratified 10-fold cross-validated production model using 11 admission biomarkers with 0.50 decision threshold.</p>
+                <p>Stratified 5-fold cross-validated production model using 11 admission biomarkers with 0.50 decision threshold.</p>
               </div>
             </div>
 

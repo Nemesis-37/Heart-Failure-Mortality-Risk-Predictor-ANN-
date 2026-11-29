@@ -24,26 +24,8 @@ from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from auth.dependencies import get_current_doctor
-try:
-    from backend.database.models import Doctor, Assessment, Prediction
-except ImportError:
-    try:
-        from database.models import Doctor, Assessment
-        try:
-            from database.models import Prediction
-        except ImportError:
-            Prediction = None
-    except ImportError:
-        from db_models import Doctor, Assessment
-        Prediction = None
-
-try:
-    from backend.database.config import get_db
-except ImportError:
-    try:
-        from database import get_db
-    except ImportError:
-        from database.config import get_db
+from backend.database.config import get_db
+from backend.database.models import Assessment, Doctor, Prediction
 
 router = APIRouter(tags=["Patient Assessments & Clinical Dashboard"])
 
@@ -182,41 +164,31 @@ class DashboardStatsOut(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Model Compatibility Helpers
+# Ownership & Serialization Helpers
 # ---------------------------------------------------------------------------
 
-def _assessment_pk_col():
-    """Return the PK column of Assessment (id or assessment_id depending on model)."""
-    cols = {c.name for c in Assessment.__table__.columns}
-    return Assessment.id if "id" in cols else Assessment.assessment_id
+def _get_owned_assessment_or_404(
+    db: Session,
+    assessment_id: str,
+    doctor_id: str,
+    detail: str = "Assessment record not found.",
+) -> Assessment:
+    """Fetch a single assessment and verify physician ownership (IDOR protection)."""
+    record = db.query(Assessment).filter(Assessment.id == assessment_id).first()
+    if not record or record.doctor_id != doctor_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=detail,
+        )
+    return record
 
 
-def _assessment_ref_col():
-    """Return the patient reference column of Assessment."""
-    cols = {c.name for c in Assessment.__table__.columns}
-    return Assessment.patient_reference_id if "patient_reference_id" in cols else Assessment.patient_reference
+def _serialize_assessment(r: Assessment) -> AssessmentOut:
+    asm_id = str(r.id)
+    pat_ref = r.patient_reference_id
+    code = r.assessment_code or f"ASM-{asm_id[:8].upper()}"
 
-
-def _get_assessment_id(record) -> str:
-    """Get the PK value from an Assessment record."""
-    return str(getattr(record, "id", None) or getattr(record, "assessment_id", ""))
-
-
-def _get_patient_ref(record):
-    """Get patient reference value from an Assessment record."""
-    return getattr(record, "patient_reference_id", None) or getattr(record, "patient_reference", None)
-
-
-# ---------------------------------------------------------------------------
-# Helper Serializer
-# ---------------------------------------------------------------------------
-
-def _serialize_assessment(r) -> AssessmentOut:
-    asm_id = _get_assessment_id(r)
-    pat_ref = _get_patient_ref(r)
-    code = getattr(r, "assessment_code", None) or f"ASM-{asm_id[:8].upper()}"
-
-    prob = getattr(r, "predicted_probability", None)
+    prob = r.predicted_probability
     if prob is not None:
         try:
             prob = float(prob)
@@ -274,63 +246,41 @@ def create_patient_assessment(
         ref = ref.strip()
 
     asm_id = str(uuid.uuid4())
-
-    # Build kwargs compatible with both db_models.Assessment and database.models.Assessment
-    _asm_kwargs = {
-        "doctor_id": current_doctor.doctor_id,
-        "age": payload.age,
-        "anaemia": payload.anaemia,
-        "creatinine_phosphokinase": payload.creatinine_phosphokinase,
-        "diabetes": payload.diabetes,
-        "ejection_fraction": payload.ejection_fraction,
-        "high_blood_pressure": payload.high_blood_pressure,
-        "platelets": payload.platelets,
-        "serum_creatinine": payload.serum_creatinine,
-        "serum_sodium": payload.serum_sodium,
-        "sex": payload.sex,
-        "smoking": payload.smoking,
-        "created_at": now,
-        "updated_at": now,
-    }
-    # Set ID field — database.models uses "id", db_models uses "assessment_id"
-    _cols = {c.name for c in Assessment.__table__.columns}
-    if "id" in _cols:
-        _asm_kwargs["id"] = asm_id
-    else:
-        _asm_kwargs["assessment_id"] = asm_id
-    # Set patient reference field
-    if "patient_reference_id" in _cols:
-        _asm_kwargs["patient_reference_id"] = ref
-    elif "patient_reference" in _cols:
-        _asm_kwargs["patient_reference"] = ref
-    # Set assessment_code if the model supports it
-    if "assessment_code" in _cols:
-        _asm_kwargs["assessment_code"] = f"ASM-{asm_id[:8].upper()}"
-
-    # Snapshot prediction attributes on Assessment if provided
-    if payload.selected_model:
-        _asm_kwargs["selected_model"] = payload.selected_model
-    if payload.predicted_class is not None:
-        _asm_kwargs["predicted_class"] = payload.predicted_class
-    if payload.predicted_probability is not None:
-        _asm_kwargs["predicted_probability"] = payload.predicted_probability
-        _asm_kwargs["prediction_timestamp"] = now
-
-    assessment = Assessment(**_asm_kwargs)
+    assessment = Assessment(
+        id=asm_id,
+        assessment_code=f"ASM-{asm_id[:8].upper()}",
+        patient_reference_id=ref,
+        doctor_id=current_doctor.doctor_id,
+        age=payload.age,
+        anaemia=payload.anaemia,
+        creatinine_phosphokinase=payload.creatinine_phosphokinase,
+        diabetes=payload.diabetes,
+        ejection_fraction=payload.ejection_fraction,
+        high_blood_pressure=payload.high_blood_pressure,
+        platelets=payload.platelets,
+        serum_creatinine=payload.serum_creatinine,
+        serum_sodium=payload.serum_sodium,
+        sex=payload.sex,
+        smoking=payload.smoking,
+        selected_model=payload.selected_model,
+        predicted_class=payload.predicted_class,
+        predicted_probability=payload.predicted_probability,
+        prediction_timestamp=now if payload.predicted_probability is not None else None,
+        created_at=now,
+        updated_at=now,
+    )
 
     db.add(assessment)
     db.commit()
     db.refresh(assessment)
 
     # Automatically persist Prediction record in Predictions table if inference details provided
-    if payload.selected_model and payload.predicted_class is not None and Prediction is not None:
+    if payload.selected_model and payload.predicted_class is not None:
         try:
-            pred_id = str(uuid.uuid4())
-            pred_code = f"PRD-{uuid.uuid4().hex[:8].upper()}"
             pred_record = Prediction(
-                id=pred_id,
-                prediction_code=pred_code,
-                assessment_id=getattr(assessment, "id", asm_id),
+                id=str(uuid.uuid4()),
+                prediction_code=f"PRD-{uuid.uuid4().hex[:8].upper()}",
+                assessment_id=assessment.id,
                 model_name=payload.selected_model,
                 predicted_class=payload.predicted_class,
                 predicted_probability=float(payload.predicted_probability or 0.0),
@@ -378,8 +328,7 @@ def list_doctor_assessments(
 
     if search_term and search_term.strip():
         term = f"%{search_term.strip()}%"
-        ref_col = _assessment_ref_col()
-        query = query.filter(ref_col.ilike(term))
+        query = query.filter(Assessment.patient_reference_id.ilike(term))
 
     records = (
         query.order_by(Assessment.created_at.desc())
@@ -406,18 +355,7 @@ def get_assessment_by_id(
     Enforces doctor ownership. Returns HTTP 404 if record does not exist or
     belongs to another physician (preventing ID enumeration).
     """
-    record = (
-        db.query(Assessment)
-        .filter(_assessment_pk_col() == assessment_id)
-        .first()
-    )
-
-    if not record or record.doctor_id != current_doctor.doctor_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Assessment record not found.",
-        )
-
+    record = _get_owned_assessment_or_404(db, assessment_id, current_doctor.doctor_id)
     return _serialize_assessment(record)
 
 
@@ -436,17 +374,7 @@ def update_patient_assessment(
     Update clinical parameters for an existing assessment.
     Returns HTTP 404 if not found or not owned by requesting doctor.
     """
-    record = (
-        db.query(Assessment)
-        .filter(_assessment_pk_col() == assessment_id)
-        .first()
-    )
-
-    if not record or record.doctor_id != current_doctor.doctor_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Assessment record not found.",
-        )
+    record = _get_owned_assessment_or_404(db, assessment_id, current_doctor.doctor_id)
 
     # Update clinical input features
     record.age = payload.age
@@ -462,14 +390,8 @@ def update_patient_assessment(
     record.smoking = payload.smoking
 
     ref = payload.patient_reference or payload.patient_reference_id
-    _cols = {c.name for c in Assessment.__table__.columns}
-    if "patient_reference_id" in _cols:
-        record.patient_reference_id = ref.strip() if ref else None
-    elif "patient_reference" in _cols:
-        record.patient_reference = ref.strip() if ref else None
-
-    if hasattr(record, "updated_at"):
-        record.updated_at = datetime.now(timezone.utc)
+    record.patient_reference_id = ref.strip() if ref else None
+    record.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(record)
 
@@ -489,17 +411,7 @@ def delete_patient_assessment(
     Delete patient assessment record.
     Returns HTTP 404 if not found or not owned by requesting doctor.
     """
-    record = (
-        db.query(Assessment)
-        .filter(_assessment_pk_col() == assessment_id)
-        .first()
-    )
-
-    if not record or record.doctor_id != current_doctor.doctor_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Assessment record not found.",
-        )
+    record = _get_owned_assessment_or_404(db, assessment_id, current_doctor.doctor_id)
 
     db.delete(record)
     db.commit()
@@ -532,29 +444,18 @@ def record_assessment_prediction(
     db: Session = Depends(get_db),
 ):
     """Record an immutable ML prediction (ANN or Logistic Regression) for a doctor's assessment."""
-    if Prediction is None:
-        raise HTTPException(status_code=500, detail="Prediction model not available.")
-
-    record = (
-        db.query(Assessment)
-        .filter(_assessment_pk_col() == assessment_id)
-        .first()
+    record = _get_owned_assessment_or_404(
+        db,
+        assessment_id,
+        current_doctor.doctor_id,
+        detail="Assessment record not found or access denied.",
     )
 
-    if not record or record.doctor_id != current_doctor.doctor_id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Assessment record not found or access denied.",
-        )
-
     now = datetime.now(timezone.utc)
-    pred_id = str(uuid.uuid4())
-    pred_code = f"PRD-{uuid.uuid4().hex[:8].upper()}"
-
     prediction = Prediction(
-        id=pred_id,
-        prediction_code=pred_code,
-        assessment_id=getattr(record, "id", assessment_id),
+        id=str(uuid.uuid4()),
+        prediction_code=f"PRD-{uuid.uuid4().hex[:8].upper()}",
+        assessment_id=record.id,
         model_name=payload.model_name,
         predicted_class=payload.predicted_class,
         predicted_probability=float(payload.predicted_probability),
@@ -569,8 +470,7 @@ def record_assessment_prediction(
     record.predicted_class = payload.predicted_class
     record.predicted_probability = payload.predicted_probability
     record.prediction_timestamp = now
-    if hasattr(record, "updated_at"):
-        record.updated_at = now
+    record.updated_at = now
 
     db.commit()
     db.refresh(prediction)
@@ -578,9 +478,9 @@ def record_assessment_prediction(
     return PredictionOut(
         id=prediction.id,
         prediction_code=prediction.prediction_code,
-        assessment_id=getattr(record, "id", assessment_id),
-        assessment_code=getattr(record, "assessment_code", None),
-        patient_reference_id=getattr(record, "patient_reference_id", None),
+        assessment_id=record.id,
+        assessment_code=record.assessment_code,
+        patient_reference_id=record.patient_reference_id,
         model_name=prediction.model_name,
         predicted_class=prediction.predicted_class,
         predicted_probability=float(prediction.predicted_probability),
@@ -619,20 +519,19 @@ def get_dashboard_summary(
     class_0 = 0
     class_1 = 0
 
-    if Prediction is not None:
-        try:
-            preds_q = (
-                db.query(Prediction)
-                .join(Assessment, Prediction.assessment_id == _assessment_pk_col())
-                .filter(Assessment.doctor_id == current_doctor.doctor_id)
-            )
-            total_preds = preds_q.count()
-            lr_preds = preds_q.filter(Prediction.model_name.ilike("%logistic%")).count()
-            ann_preds = preds_q.filter(or_(Prediction.model_name.ilike("%neural%"), Prediction.model_name.ilike("%ann%"))).count()
-            class_0 = preds_q.filter(Prediction.predicted_class == 0).count()
-            class_1 = preds_q.filter(Prediction.predicted_class == 1).count()
-        except Exception:
-            pass
+    try:
+        preds_q = (
+            db.query(Prediction)
+            .join(Assessment, Prediction.assessment_id == Assessment.id)
+            .filter(Assessment.doctor_id == current_doctor.doctor_id)
+        )
+        total_preds = preds_q.count()
+        lr_preds = preds_q.filter(Prediction.model_name.ilike("%logistic%")).count()
+        ann_preds = preds_q.filter(or_(Prediction.model_name.ilike("%neural%"), Prediction.model_name.ilike("%ann%"))).count()
+        class_0 = preds_q.filter(Prediction.predicted_class == 0).count()
+        class_1 = preds_q.filter(Prediction.predicted_class == 1).count()
+    except Exception:
+        pass
 
     # If predictions are tracked on Assessment table itself
     if total_preds == 0:
@@ -678,21 +577,15 @@ def get_dashboard_recent_assessments(
 
     results = []
     for a in latest_asms:
-        asm_id = str(getattr(a, "assessment_id", getattr(a, "id", "")))
-        pat_ref = getattr(a, "patient_reference", getattr(a, "patient_reference_id", None))
+        asm_id = str(a.id)
+        pat_ref = a.patient_reference_id
 
         pred_count = 0
-        if Prediction is not None:
-            try:
-                pred_count = db.query(Prediction).filter(
-                    or_(
-                        Prediction.assessment_id == asm_id,
-                        getattr(Prediction, "assessment_code", None) == getattr(a, "assessment_code", None),
-                    )
-                ).count()
-            except Exception:
-                pass
-        if pred_count == 0 and getattr(a, "predicted_class", None) is not None:
+        try:
+            pred_count = db.query(Prediction).filter(Prediction.assessment_id == asm_id).count()
+        except Exception:
+            pass
+        if pred_count == 0 and a.predicted_class is not None:
             pred_count = 1
 
         results.append(
@@ -721,33 +614,32 @@ def get_dashboard_recent_predictions(
     """
     recent_preds = []
 
-    if Prediction is not None:
-        try:
-            preds = (
-                db.query(Prediction, Assessment)
-                .join(Assessment, Prediction.assessment_id == getattr(Assessment, "assessment_id", getattr(Assessment, "id", None)))
-                .filter(Assessment.doctor_id == current_doctor.doctor_id)
-                .order_by(Prediction.created_at.desc())
-                .limit(5)
-                .all()
-            )
-            for p, a in preds:
-                p_id = str(getattr(p, "prediction_id", getattr(p, "id", "")))
-                asm_id = str(getattr(a, "assessment_id", getattr(a, "id", "")))
-                cls_val = int(p.predicted_class)
-                recent_preds.append(
-                    RecentPredictionOut(
-                        prediction_id=p_id,
-                        assessment_id=asm_id,
-                        model_name=p.model_name,
-                        predicted_class=cls_val,
-                        predicted_label="Death event predicted" if cls_val == 1 else "No death event predicted",
-                        predicted_probability=float(p.predicted_probability),
-                        created_at=p.created_at,
-                    )
+    try:
+        preds = (
+            db.query(Prediction, Assessment)
+            .join(Assessment, Prediction.assessment_id == Assessment.id)
+            .filter(Assessment.doctor_id == current_doctor.doctor_id)
+            .order_by(Prediction.created_at.desc())
+            .limit(5)
+            .all()
+        )
+        for p, a in preds:
+            p_id = str(p.id)
+            asm_id = str(a.id)
+            cls_val = int(p.predicted_class)
+            recent_preds.append(
+                RecentPredictionOut(
+                    prediction_id=p_id,
+                    assessment_id=asm_id,
+                    model_name=p.model_name,
+                    predicted_class=cls_val,
+                    predicted_label="Death event predicted" if cls_val == 1 else "No death event predicted",
+                    predicted_probability=float(p.predicted_probability),
+                    created_at=p.created_at,
                 )
-        except Exception:
-            pass
+            )
+    except Exception:
+        pass
 
     if not recent_preds:
         # Fallback to recent assessments with predictions
@@ -762,15 +654,15 @@ def get_dashboard_recent_predictions(
             .all()
         )
         for a in asms:
-            asm_id = str(getattr(a, "assessment_id", getattr(a, "id", "")))
+            asm_id = str(a.id)
             cls_val = int(a.predicted_class)
-            prob_val = getattr(a, "predicted_probability", 0.5)
+            prob_val = a.predicted_probability
             prob_float = float(prob_val) if prob_val is not None else 0.5
             recent_preds.append(
                 RecentPredictionOut(
                     prediction_id=f"pred-{asm_id[:8]}",
                     assessment_id=asm_id,
-                    model_name=getattr(a, "selected_model", "Artificial Neural Network") or "Artificial Neural Network",
+                    model_name=a.selected_model or "Artificial Neural Network",
                     predicted_class=cls_val,
                     predicted_label="Death event predicted" if cls_val == 1 else "No death event predicted",
                     predicted_probability=prob_float,
@@ -801,22 +693,21 @@ def get_dashboard_prediction_distribution(
     c0 = 0
     c1 = 0
 
-    if Prediction is not None:
-        try:
-            preds_q = (
-                db.query(Prediction)
-                .join(Assessment, Prediction.assessment_id == getattr(Assessment, "assessment_id", getattr(Assessment, "id", None)))
-                .filter(Assessment.doctor_id == current_doctor.doctor_id)
-            )
-            if model_norm in ("LOGISTIC_REGRESSION", "LR"):
-                preds_q = preds_q.filter(Prediction.model_name.ilike("%logistic%"))
-            elif model_norm in ("ANN", "NEURAL"):
-                preds_q = preds_q.filter(or_(Prediction.model_name.ilike("%neural%"), Prediction.model_name.ilike("%ann%")))
+    try:
+        preds_q = (
+            db.query(Prediction)
+            .join(Assessment, Prediction.assessment_id == Assessment.id)
+            .filter(Assessment.doctor_id == current_doctor.doctor_id)
+        )
+        if model_norm in ("LOGISTIC_REGRESSION", "LR"):
+            preds_q = preds_q.filter(Prediction.model_name.ilike("%logistic%"))
+        elif model_norm in ("ANN", "NEURAL"):
+            preds_q = preds_q.filter(or_(Prediction.model_name.ilike("%neural%"), Prediction.model_name.ilike("%ann%")))
 
-            c0 = preds_q.filter(Prediction.predicted_class == 0).count()
-            c1 = preds_q.filter(Prediction.predicted_class == 1).count()
-        except Exception:
-            pass
+        c0 = preds_q.filter(Prediction.predicted_class == 0).count()
+        c1 = preds_q.filter(Prediction.predicted_class == 1).count()
+    except Exception:
+        pass
 
     if c0 == 0 and c1 == 0:
         asm_q = db.query(Assessment).filter(
@@ -853,17 +744,16 @@ def get_dashboard_model_usage(
     lr_count = 0
     ann_count = 0
 
-    if Prediction is not None:
-        try:
-            preds_q = (
-                db.query(Prediction)
-                .join(Assessment, Prediction.assessment_id == getattr(Assessment, "assessment_id", getattr(Assessment, "id", None)))
-                .filter(Assessment.doctor_id == current_doctor.doctor_id)
-            )
-            lr_count = preds_q.filter(Prediction.model_name.ilike("%logistic%")).count()
-            ann_count = preds_q.filter(or_(Prediction.model_name.ilike("%neural%"), Prediction.model_name.ilike("%ann%"))).count()
-        except Exception:
-            pass
+    try:
+        preds_q = (
+            db.query(Prediction)
+            .join(Assessment, Prediction.assessment_id == Assessment.id)
+            .filter(Assessment.doctor_id == current_doctor.doctor_id)
+        )
+        lr_count = preds_q.filter(Prediction.model_name.ilike("%logistic%")).count()
+        ann_count = preds_q.filter(or_(Prediction.model_name.ilike("%neural%"), Prediction.model_name.ilike("%ann%"))).count()
+    except Exception:
+        pass
 
     if lr_count == 0 and ann_count == 0:
         asm_q = db.query(Assessment).filter(
@@ -893,13 +783,10 @@ def list_prediction_history(
     current_doctor: Doctor = Depends(get_current_doctor),
     db: Session = Depends(get_db),
 ):
-    if Prediction is None:
-        return []
-
     try:
         results = (
             db.query(Prediction, Assessment)
-            .join(Assessment, Prediction.assessment_id == getattr(Assessment, "assessment_id", getattr(Assessment, "id", None)))
+            .join(Assessment, Prediction.assessment_id == Assessment.id)
             .filter(Assessment.doctor_id == current_doctor.doctor_id)
             .order_by(Prediction.created_at.desc())
             .all()
@@ -910,8 +797,8 @@ def list_prediction_history(
                 id=str(pred.id),
                 prediction_code=pred.prediction_code,
                 assessment_id=str(pred.assessment_id),
-                assessment_code=getattr(asm, "assessment_code", None),
-                patient_reference_id=getattr(asm, "patient_reference", getattr(asm, "patient_reference_id", None)),
+                assessment_code=asm.assessment_code,
+                patient_reference_id=asm.patient_reference_id,
                 model_name=pred.model_name,
                 predicted_class=pred.predicted_class,
                 predicted_probability=float(pred.predicted_probability),

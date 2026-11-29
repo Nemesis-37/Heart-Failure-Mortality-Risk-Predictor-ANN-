@@ -59,23 +59,9 @@ from auth.session_service import (
     rotate_refresh_token,
 )
 from auth.validation import validate_doctor_fields
-try:
-    from backend.database.models import Doctor, EmailOTP
-except ImportError:
-    try:
-        from database.models import Doctor, EmailOTP
-    except ImportError:
-        from db_models import Doctor, EmailOTP
-
+from backend.database.config import get_db
+from backend.database.models import Administrator, Doctor, EmailOTP
 from admin.security import create_admin_token
-
-try:
-    from backend.database.config import get_db
-except ImportError:
-    try:
-        from database import get_db
-    except ImportError:
-        from database.config import get_db
 
 router = APIRouter(prefix="/auth", tags=["Doctor Authentication"])
 
@@ -100,84 +86,6 @@ def _get_profile_photo_url(doctor: Optional[Doctor]) -> Optional[str]:
     if doctor and getattr(doctor, "profile_photo_path", None):
         return f"/auth/profile-photo/{doctor.doctor_id}"
     return None
-
-
-def _validate_doctor_fields(
-    full_name: str,
-    email: str,
-    mobile: str,
-    medical_degree: str,
-    registration_number: str,
-    registration_council: str,
-    password: str,
-    confirm_password: str,
-):
-    """Validate registration parameters and password strength."""
-    if not full_name or len(full_name.strip()) < 3:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Full name must be at least 3 characters long.",
-        )
-
-    clean_email = email.strip().lower()
-    if not re.match(r"^[^@]+@[^@]+\.[^@]+$", clean_email):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid email format. Please provide a valid professional email.",
-        )
-
-    if not mobile or len(mobile.strip()) < 7:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please provide a valid contact number (minimum 7 digits).",
-        )
-
-    if not medical_degree or len(medical_degree.strip()) < 2:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please specify your medical qualification/degree.",
-        )
-
-    if not registration_number or len(registration_number.strip()) < 3:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please provide a valid medical council registration number.",
-        )
-
-    if not registration_council or len(registration_council.strip()) < 2:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Please specify the issuing medical council or licensing authority.",
-        )
-
-    if password != confirm_password:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Passwords do not match. Please verify your password entry.",
-        )
-
-    if len(password) < 8:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must be at least 8 characters long.",
-        )
-    if not re.search(r"[A-Z]", password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must contain at least one uppercase letter (A-Z).",
-        )
-    if not re.search(r"[a-z]", password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must contain at least one lowercase letter (a-z).",
-        )
-    if not re.search(r"\d", password):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Password must contain at least one digit (0-9).",
-        )
-
-    return clean_email
 
 
 def _check_duplicates(db: Session, email: str, registration_number: str) -> Optional[Doctor]:
@@ -220,6 +128,101 @@ def _check_duplicates(db: Session, email: str, registration_number: str) -> Opti
     return None
 
 
+def _save_pending_doctor_and_otp(
+    db: Session,
+    *,
+    full_name: str,
+    clean_email: str,
+    mobile: str,
+    medical_degree: str,
+    registration_number: str,
+    registration_council: str,
+    password: str,
+    doc_filename: Optional[str] = None,
+    doc_rel_path: Optional[str] = None,
+    doc_uploaded_at: Optional[datetime] = None,
+    sent_message: str = "Registration submitted successfully. A 6-digit verification code has been sent to your email.",
+) -> RegisterSuccessResponse:
+    """Create or refresh a pending physician account, issue an OTP, and return registration payload."""
+    existing_unverified = _check_duplicates(db, clean_email, registration_number)
+    hashed_pwd = hash_password(password)
+
+    if existing_unverified:
+        existing_unverified.full_name = full_name.strip()
+        existing_unverified.email = clean_email
+        existing_unverified.password_hash = hashed_pwd
+        existing_unverified.mobile = mobile.strip()
+        existing_unverified.medical_degree = medical_degree.strip()
+        existing_unverified.registration_number = registration_number.strip().upper()
+        existing_unverified.registration_council = registration_council.strip()
+        if doc_filename:
+            existing_unverified.document_filename = doc_filename
+            existing_unverified.document_path = doc_rel_path
+            existing_unverified.document_uploaded_at = doc_uploaded_at
+        db.commit()
+        db.refresh(existing_unverified)
+        new_doctor = existing_unverified
+    else:
+        new_doctor = Doctor(
+            doctor_id=str(uuid.uuid4()),
+            full_name=full_name.strip(),
+            email=clean_email,
+            password_hash=hashed_pwd,
+            mobile=mobile.strip(),
+            medical_degree=medical_degree.strip(),
+            registration_number=registration_number.strip().upper(),
+            registration_council=registration_council.strip(),
+            email_verified=False,
+            verification_status="PENDING",
+            is_active=True,
+            created_at=datetime.now(timezone.utc),
+            document_filename=doc_filename,
+            document_path=doc_rel_path,
+            document_uploaded_at=doc_uploaded_at,
+        )
+        db.add(new_doctor)
+        db.commit()
+        db.refresh(new_doctor)
+
+    delivered = False
+    delivery_msg = "SMTP delivery not attempted."
+    dev_otp_code = None
+    try:
+        _, delivered, delivery_msg, dev_otp_code = _issue_and_dispatch_otp(db, new_doctor, enforce_cooldown=False)
+    except Exception as exc:
+        logger.warning(f"Initial OTP dispatch deferred/failed: {exc}")
+        delivery_msg = str(exc)
+
+    reg_message = (
+        sent_message
+        if (delivered and not dev_otp_code)
+        else "Registration submitted. A 6-digit verification code has been generated for identity confirmation."
+    )
+    del_status = "SENT" if (delivered and not dev_otp_code) else ("DEV_MODE" if dev_otp_code else "BLOCKED")
+
+    return RegisterSuccessResponse(
+        status="success",
+        message=reg_message,
+        email_delivery_status=del_status,
+        email_delivery_message=delivery_msg,
+        dev_otp_code=dev_otp_code,
+        doctor=DoctorSafeResponse(
+            doctor_id=new_doctor.doctor_id,
+            full_name=new_doctor.full_name,
+            email=new_doctor.email,
+            mobile=new_doctor.mobile,
+            medical_degree=new_doctor.medical_degree,
+            registration_number=new_doctor.registration_number,
+            registration_council=new_doctor.registration_council,
+            email_verified=new_doctor.email_verified,
+            verification_status=new_doctor.verification_status,
+            is_active=new_doctor.is_active,
+            created_at=new_doctor.created_at,
+            document_uploaded=bool(doc_filename),
+        ),
+    )
+
+
 @router.post(
     "/register",
     response_model=RegisterSuccessResponse,
@@ -254,7 +257,8 @@ async def register_doctor(
         registration_number, registration_council, password, confirm_password
     )
 
-    existing_unverified = _check_duplicates(db, clean_email, registration_number)
+    # Check duplicates before persisting optional upload to disk
+    _check_duplicates(db, clean_email, registration_number)
 
     # Process supporting document upload if provided
     doc_filename = None
@@ -286,86 +290,18 @@ async def register_doctor(
         doc_rel_path = f"storage/medical_documents/{unique_file_id}"
         doc_uploaded_at = datetime.now(timezone.utc)
 
-    # Hash password with Argon2id
-    hashed_pwd = hash_password(password)
-
-    if existing_unverified:
-        # Seamlessly update credentials for physician completing their pending verification
-        existing_unverified.full_name = full_name.strip()
-        existing_unverified.email = clean_email
-        existing_unverified.password_hash = hashed_pwd
-        existing_unverified.mobile = mobile.strip()
-        existing_unverified.medical_degree = medical_degree.strip()
-        existing_unverified.registration_number = registration_number.strip().upper()
-        existing_unverified.registration_council = registration_council.strip()
-        if doc_filename:
-            existing_unverified.document_filename = doc_filename
-            existing_unverified.document_path = doc_rel_path
-            existing_unverified.document_uploaded_at = doc_uploaded_at
-        db.commit()
-        db.refresh(existing_unverified)
-        new_doctor = existing_unverified
-    else:
-        # Create new Doctor in database
-        doctor_id = str(uuid.uuid4())
-        new_doctor = Doctor(
-            doctor_id=doctor_id,
-            full_name=full_name.strip(),
-            email=clean_email,
-            password_hash=hashed_pwd,
-            mobile=mobile.strip(),
-            medical_degree=medical_degree.strip(),
-            registration_number=registration_number.strip().upper(),
-            registration_council=registration_council.strip(),
-            email_verified=False,
-            verification_status="PENDING",
-            is_active=True,
-            created_at=datetime.now(timezone.utc),
-            document_filename=doc_filename,
-            document_path=doc_rel_path,
-            document_uploaded_at=doc_uploaded_at,
-        )
-        db.add(new_doctor)
-        db.commit()
-        db.refresh(new_doctor)
-
-    # Immediately issue and dispatch initial verification OTP
-    delivered = False
-    delivery_msg = "SMTP delivery not attempted."
-    dev_otp_code = None
-    try:
-        _, delivered, delivery_msg, dev_otp_code = _issue_and_dispatch_otp(db, new_doctor, enforce_cooldown=False)
-    except Exception as exc:
-        logger.warning(f"Initial OTP dispatch deferred/failed: {exc}")
-        delivery_msg = str(exc)
-
-    reg_message = (
-        "Registration submitted successfully. A 6-digit verification code has been sent to your email."
-        if (delivered and not dev_otp_code)
-        else "Registration submitted. A 6-digit verification code has been generated for identity confirmation."
-    )
-    del_status = "SENT" if (delivered and not dev_otp_code) else ("DEV_MODE" if dev_otp_code else "BLOCKED")
-
-    return RegisterSuccessResponse(
-        status="success",
-        message=reg_message,
-        email_delivery_status=del_status,
-        email_delivery_message=delivery_msg,
-        dev_otp_code=dev_otp_code,
-        doctor=DoctorSafeResponse(
-            doctor_id=new_doctor.doctor_id,
-            full_name=new_doctor.full_name,
-            email=new_doctor.email,
-            mobile=new_doctor.mobile,
-            medical_degree=new_doctor.medical_degree,
-            registration_number=new_doctor.registration_number,
-            registration_council=new_doctor.registration_council,
-            email_verified=new_doctor.email_verified,
-            verification_status=new_doctor.verification_status,
-            is_active=new_doctor.is_active,
-            created_at=new_doctor.created_at,
-            document_uploaded=bool(doc_filename),
-        ),
+    return _save_pending_doctor_and_otp(
+        db,
+        full_name=full_name,
+        clean_email=clean_email,
+        mobile=mobile,
+        medical_degree=medical_degree,
+        registration_number=registration_number,
+        registration_council=registration_council,
+        password=password,
+        doc_filename=doc_filename,
+        doc_rel_path=doc_rel_path,
+        doc_uploaded_at=doc_uploaded_at,
     )
 
 
@@ -646,78 +582,16 @@ def register_doctor_json(
         )
 
     clean_email = payload.email.strip().lower()
-    existing_unverified = _check_duplicates(db, clean_email, payload.registration_number)
-
-    hashed_pwd = hash_password(payload.password)
-
-    if existing_unverified:
-        existing_unverified.full_name = payload.full_name.strip()
-        existing_unverified.email = clean_email
-        existing_unverified.password_hash = hashed_pwd
-        existing_unverified.mobile = payload.mobile.strip()
-        existing_unverified.medical_degree = payload.medical_degree.strip()
-        existing_unverified.registration_number = payload.registration_number.strip().upper()
-        existing_unverified.registration_council = payload.registration_council.strip()
-        db.commit()
-        db.refresh(existing_unverified)
-        new_doctor = existing_unverified
-    else:
-        doctor_id = str(uuid.uuid4())
-        new_doctor = Doctor(
-            doctor_id=doctor_id,
-            full_name=payload.full_name.strip(),
-            email=clean_email,
-            password_hash=hashed_pwd,
-            mobile=payload.mobile.strip(),
-            medical_degree=payload.medical_degree.strip(),
-            registration_number=payload.registration_number.strip().upper(),
-            registration_council=payload.registration_council.strip(),
-            email_verified=False,
-            verification_status="PENDING",
-            is_active=True,
-            created_at=datetime.now(timezone.utc),
-        )
-        db.add(new_doctor)
-        db.commit()
-        db.refresh(new_doctor)
-
-    # Immediately issue and dispatch initial verification OTP
-    delivered = False
-    delivery_msg = "SMTP delivery not attempted."
-    dev_code = None
-    try:
-        _, delivered, delivery_msg, dev_code = _issue_and_dispatch_otp(db, new_doctor, enforce_cooldown=False)
-    except Exception as exc:
-        logger.warning(f"Initial OTP dispatch deferred/failed in JSON registration: {exc}")
-        delivery_msg = str(exc)
-
-    reg_message = (
-        "Registration submitted successfully. A 6-digit verification code has been dispatched to your email."
-        if (delivered and not dev_code)
-        else "Registration submitted. A 6-digit verification code has been generated for identity confirmation."
-    )
-    del_status = "SENT" if (delivered and not dev_code) else ("DEV_MODE" if dev_code else "BLOCKED")
-
-    return RegisterSuccessResponse(
-        status="success",
-        message=reg_message,
-        email_delivery_status=del_status,
-        email_delivery_message=delivery_msg,
-        dev_otp_code=dev_code,
-        doctor=DoctorSafeResponse(
-            doctor_id=new_doctor.doctor_id,
-            full_name=new_doctor.full_name,
-            email=new_doctor.email,
-            mobile=new_doctor.mobile,
-            medical_degree=new_doctor.medical_degree,
-            registration_number=new_doctor.registration_number,
-            registration_council=new_doctor.registration_council,
-            email_verified=new_doctor.email_verified,
-            verification_status=new_doctor.verification_status,
-            is_active=new_doctor.is_active,
-            created_at=new_doctor.created_at,
-            document_uploaded=False,
-        ),
+    return _save_pending_doctor_and_otp(
+        db,
+        full_name=payload.full_name,
+        clean_email=clean_email,
+        mobile=payload.mobile,
+        medical_degree=payload.medical_degree,
+        registration_number=payload.registration_number,
+        registration_council=payload.registration_council,
+        password=payload.password,
+        sent_message="Registration submitted successfully. A 6-digit verification code has been dispatched to your email.",
     )
 
 
@@ -755,10 +629,9 @@ def doctor_login(
     _admin_conn = None
 
     try:
-        from database.models import Administrator as _AdminModel
-        _sqlalchemy_admin = db.query(_AdminModel).filter(
-            func.lower(_AdminModel.email) == clean_email,
-            _AdminModel.is_active == True,
+        _sqlalchemy_admin = db.query(Administrator).filter(
+            func.lower(Administrator.email) == clean_email,
+            Administrator.is_active == True,
         ).first()
         if _sqlalchemy_admin:
             admin_row = _sqlalchemy_admin

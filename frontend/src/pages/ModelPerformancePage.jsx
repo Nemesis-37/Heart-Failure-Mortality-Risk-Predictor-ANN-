@@ -745,7 +745,7 @@ export default function ModelPerformancePage({ onNavigate }) {
             <span className="section-kicker">Empirical Cross-Validation Logs</span>
             <h3 className="section-title">5-Fold Stratified Evaluation Results</h3>
             <p className="section-subtitle">
-              Detailed performance metrics across each independent test fold from <code className="inline-code">results/ann_tuning_fold_results.csv</code>.
+              Detailed performance metrics across each independent test fold from <code className="inline-code">results/ann_experiments/ann_tuning_fold_results.csv</code>.
             </p>
           </div>
           <div className="view-toggle-pills">
@@ -1003,7 +1003,7 @@ export default function ModelPerformancePage({ onNavigate }) {
           </div>
 
           <p className="academic-desc">
-            Linear association with mortality risk from <code className="inline-code">results/feature_target_correlations.csv</code>.
+            Linear association with mortality risk from <code className="inline-code">results/model_evaluation/feature_target_correlations.csv</code>.
           </p>
 
           <div className="feature-correlations-list">

@@ -27,7 +27,7 @@ from typing import Dict, Optional, Tuple
 from dotenv import load_dotenv
 from sqlalchemy.orm import Session
 
-from database.models import Doctor, DoctorSession
+from backend.database.models import Doctor, DoctorSession
 
 logger = logging.getLogger(__name__)
 

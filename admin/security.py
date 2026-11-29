@@ -14,7 +14,8 @@ from typing import Optional
 
 from dotenv import load_dotenv
 from fastapi import Header, HTTPException, status
-from database.models import Administrator
+from backend.database.config import SessionLocal
+from backend.database.models import Administrator
 
 _ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=_ENV_PATH)
@@ -55,7 +56,6 @@ def verify_admin_token(token: str) -> Optional[str]:
     if time.time() - issued_at > TOKEN_VALIDITY_SECONDS:
         return None
 
-    from database import SessionLocal
     db = SessionLocal()
     try:
         admin = db.query(Administrator).filter(Administrator.admin_id == admin_id).first()
@@ -101,7 +101,6 @@ def get_current_admin(
             detail="Invalid or expired administrator session. Access denied.",
         )
 
-    from database import SessionLocal
     db = SessionLocal()
     try:
         admin = db.query(Administrator).filter(Administrator.admin_id == admin_id).first()

@@ -16,15 +16,8 @@ from fastapi import Depends, Header, HTTPException, status
 from sqlalchemy.orm import Session
 
 from auth.session_service import verify_access_token
-try:
-    from database.models import Doctor
-except ImportError:
-    from db_models import Doctor
-
-try:
-    from database import get_db
-except ImportError:
-    from database.config import get_db
+from backend.database.config import get_db
+from backend.database.models import Doctor
 
 
 def get_current_doctor(

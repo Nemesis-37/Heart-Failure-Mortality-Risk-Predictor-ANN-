@@ -1,13 +1,13 @@
 """
 scripts/migrate_to_postgresql.py
 =================================
-Safe, Idempotent Data Migration from SQLite / SQL Server to PostgreSQL.
+Safe, Idempotent Data Migration from SQLite to PostgreSQL.
 
 Target: PostgreSQL database (e.g. 'heartmortality' on localhost:5433 or Render)
-Source: clinical_local.db (SQLite) or live SQL Server
+Source: clinical_local.db (SQLite)
 
 Rules:
-1. Does NOT overwrite, modify, or delete SQL Server or SQLite records.
+1. Does NOT overwrite, modify, or delete SQLite records.
 2. Creates timestamped backup of SQLite before reading.
 3. Automatically creates 'clinical' schema and provisions tables if needed.
 4. Idempotently upserts Administrators, Doctors, Sessions, OTPs, Assessments, Predictions.
@@ -315,7 +315,7 @@ def run_migration():
         print(f"  Table: Predictions       -> Source: {len(sq_preds):3d} | PostgreSQL: {pg_pred_count:3d}")
         print("=" * 65)
         print("[SUCCESS] All tables migrated to PostgreSQL with ZERO data loss!")
-        print("Existing SQL Server and SQLite databases were kept 100% intact.")
+        print("Existing SQLite database was kept 100% intact.")
 
     finally:
         pg_db.close()

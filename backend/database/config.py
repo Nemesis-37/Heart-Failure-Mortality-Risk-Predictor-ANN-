@@ -155,7 +155,7 @@ if _pg_url:
 
 if engine is None:
     if is_prod:
-        raise RuntimeError("FATAL: Production requires PostgreSQL DATABASE_URL. SQLite/MSSQL are strictly forbidden in production.")
+        raise RuntimeError("FATAL: Production requires PostgreSQL DATABASE_URL. SQLite fallback is strictly forbidden in production.")
 
     _allow_sqlite = _get_env("ALLOW_SQLITE_OFFLINE", "true").lower() in ("true", "1", "yes")
     if not _allow_sqlite:

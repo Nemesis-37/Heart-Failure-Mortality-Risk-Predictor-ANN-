@@ -14,8 +14,8 @@ if str(BASE_DIR) not in sys.path:
     sys.path.insert(0, str(BASE_DIR))
 
 from auth.security import hash_password, is_argon2_native
-from database import SessionLocal
-from database.models import Administrator
+from backend.database.config import SessionLocal
+from backend.database.models import Administrator
 
 
 def main() -> int:
