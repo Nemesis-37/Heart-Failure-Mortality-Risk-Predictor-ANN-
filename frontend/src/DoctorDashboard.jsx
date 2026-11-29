@@ -558,15 +558,6 @@ export default function DoctorDashboard({
           </div>
         </motion.section>
 
-        {/* Clinical Decision-Support & Limitations Notice */}
-        <div className="np-form-safety-banner" role="note" aria-label="Clinical Decision-Support Scope and Safety Notice">
-          <ShieldCheck size={18} strokeWidth={2} style={{ color: 'var(--accent-cyan)', flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
-          <div>
-            <strong>Clinical Decision-Support Disclosure: </strong>
-            This assessment outputs a <strong>model-estimated probability</strong> from a frozen Logistic Regression model (decision boundary 0.50). It is <strong>not a medical diagnosis</strong>, is not a substitute for clinician judgment, and has <strong>not been externally validated</strong>. Educational prototype only; not for medical decisions.
-          </div>
-        </div>
-
         {/* API Error Alert */}
         {apiError && (
           <ErrorState

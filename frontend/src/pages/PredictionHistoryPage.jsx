@@ -233,18 +233,6 @@ export default function PredictionHistoryPage({
         badgeDot
         title="Prediction History"
         description="Inspect archived model outputs, thresholds, and assessment references without recalculating or modifying historical runs."
-        meta={
-          <div className="np-toolbar-meta-row np-tabular">
-            {!loading && dataSource !== 'error' && (
-              <StatusBadge tone="neutral" size="sm">
-                Total Archived Runs: {predictions.length}
-              </StatusBadge>
-            )}
-            <StatusBadge tone="neutral" size="sm">
-              Model: {distinctModels.length === 1 ? distinctModels[0] : 'Logistic Regression'}
-            </StatusBadge>
-          </div>
-        }
         actions={
           <div className="np-btn-group-inline">
             <SecondaryButton size="sm" onClick={() => onNavigate('assessments')}>
@@ -284,13 +272,6 @@ export default function PredictionHistoryPage({
           onRetry={() => void loadPredictions({ isManualRefresh: true })}
         />
       )}
-
-      <div className="np-history-notice-box" role="note">
-        <Info size={16} style={{ color: 'var(--accent-cyan)', flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
-        <span>
-          <strong>Historical Record Notice:</strong> Rows below preserve stored point-in-time model outputs (`model_name`, probability, `0.50` threshold, timestamp) rather than the patient&rsquo;s current clinical state. Historical values are never automatically recalculated.
-        </span>
-      </div>
 
       {/* Search & Filters */}
       <DataTableToolbar ariaLabel="Search and filter prediction history">
@@ -772,7 +753,7 @@ export default function PredictionHistoryPage({
                 </div>
               </div>
 
-              {selectedPrediction.inputs && Object.keys(selectedPrediction.inputs).length > 0 ? (
+              {selectedPrediction.inputs && Object.keys(selectedPrediction.inputs).length > 0 && (
                 <div className="np-surface np-surface-subtle" style={{ padding: '1rem 1.15rem' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '1rem' }}>
                     <strong style={{ fontSize: '0.9rem' }}>Captured Local Input Snapshot</strong>
@@ -802,13 +783,6 @@ export default function PredictionHistoryPage({
                       ))}
                     </div>
                   )}
-                </div>
-              ) : (
-                <div className="np-history-notice-box" role="note">
-                  <Info size={16} style={{ color: 'var(--accent-cyan)', flexShrink: 0, marginTop: '2px' }} aria-hidden="true" />
-                  <div>
-                    <strong>Historical Payload Scope:</strong> The archived backend prediction log stores probability, classification, threshold, model version, and timestamps, but omits per-feature log-odds breakdowns and raw input snapshots. This record is displayed verbatim without re-running inference; open the linked Patient Assessment to inspect saved biomarkers or launch a new evaluation.
-                  </div>
                 </div>
               )}
 

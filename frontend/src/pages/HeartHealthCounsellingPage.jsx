@@ -384,18 +384,7 @@ export default function HeartHealthCounsellingPage({ onNavigate }) {
           </div>
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
-          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <StatusBadge tone="low" size="sm">
-              <Check size={12} aria-hidden="true" />
-              <span className="np-tabular">{includedPointsCount} Included in PDF</span>
-            </StatusBadge>
-            <StatusBadge tone={excludedPointsCount > 0 ? 'high' : 'neutral'} size="sm">
-              <X size={12} aria-hidden="true" />
-              <span className="np-tabular">{excludedPointsCount} Excluded</span>
-            </StatusBadge>
-          </div>
-
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
           <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
             <SecondaryButton size="sm" onClick={handleIncludeAll}>Reset (Include All)</SecondaryButton>
             <SecondaryButton size="sm" onClick={() => setCategoryBatch(false)}>
