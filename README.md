@@ -5,7 +5,13 @@ A full-stack clinical decision-support prototype for estimating **heart failure 
 > [!CAUTION]
 > **Clinical Disclaimer:** CardioPredict is an academic research and clinical decision-support prototype. It is **not** a diagnostic medical device, must not replace qualified physician judgment, and must never be used as the sole basis for treatment or discharge decisions.
 
+render deploy link - https://heart-failure-mortality-risk-predictor.onrender.com/
+render admin login - mail address: debashish.g333@gmail.com  , password: admin_debashish123
 ---
+vultr deploy link - http://45.77.25.166,
+vultr admin login - mail address: debashish.g333@gmail.com  ,  password: YOUR_ADMIN_PASSWORD
+
+NOTE: Account Registration & Email OTP: You can create a physician account using your own email address — a real 6-digit OTP verification code will be sent directly to your email inbox (please check your Spam / All Mail folder if you do not see it in Primary).  
 
 ## 1. Project Overview
 
